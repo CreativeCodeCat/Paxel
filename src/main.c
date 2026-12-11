@@ -937,7 +937,7 @@ static int cmd_search(const struct config *c, const char *text)
             if (path_join(db_file, c->db, name) == 0 &&
                 db_read_version(db_file, installed, sizeof installed) == 0) {
                 if (strcmp(installed, version) == 0)
-                    snprintf(status, sizeof status, "%sinstalled%s", col_green, col_reset);
+                    snprintf(status, sizeof status, "%sinstalled%s", col_cyan, col_reset);
                 else
                     snprintf(status, sizeof status, "%sinstalled: %s%s", col_yellow, installed, col_reset);
             }

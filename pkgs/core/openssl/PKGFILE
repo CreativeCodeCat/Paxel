@@ -1,0 +1,35 @@
+# openssl 4.1.1. The source is the upstream release tarball. The ca-dir.patch
+# file is kept next to this PKGFILE; it sets the default CA directory to /etc/ssl.
+#
+# Notes:
+#   - the test suite (make test) is not run
+#   - the optional packages (ca-certificates, perl) are not checked
+#   - depends and makedepends are the upstream lists. paxel installs the names
+#     the repository has; the rest must already be on the system
+
+[openssl]
+version = 4.1.1
+desc = The Open Source toolkit for cryptography and Transport Layer Security
+depends = brotli glibc zlib zstd
+makedepends = perl
+source = https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz sha256=cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62
+source = ca-dir.patch sha256=0a32d9ca68e8d985ce0bfef6a4c20b46675e06178cc2d0bf6d91bd6865d648b7
+
+prepare {
+  # set the CA directory to /etc/ssl by default
+  patch -Np1 -i ca-dir.patch
+}
+
+build {
+  ./Configure --prefix=/usr --openssldir=/etc/ssl --libdir=lib \
+    shared enable-ktls enable-brotli enable-zlib enable-zstd \
+    enable-ec_nistp_64_gcc_128 linux-x86_64
+  make depend
+  make
+}
+
+package {
+  make DESTDIR="$PAXEL_STAGE" MANDIR=/usr/share/man MANSUFFIX=ssl install_sw install_ssldirs install_man_docs
+  chmod 700 "$PAXEL_STAGE/etc/ssl/private"
+  install -D -m644 LICENSE.txt "$PAXEL_STAGE/usr/share/licenses/openssl/LICENSE.txt"
+}

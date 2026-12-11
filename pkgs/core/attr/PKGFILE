@@ -1,0 +1,29 @@
+# attr 2.6.0. The source is the GNU release tarball.
+#
+# Notes:
+#   - the release tarball is used, so no autogen step is needed
+#   - the test suite (make check) is not run
+#   - depends and makedepends are the upstream lists. paxel installs the names
+#     the repository has; the rest must already be on the system
+
+[attr]
+version = 2.6.0
+desc = Extended attribute support library for ACL support
+depends = glibc
+makedepends = git gettext
+source = https://download.savannah.gnu.org/releases/attr/attr-2.6.0.tar.gz sha256=d42fa374513180bb48cb11a46696f488240e5124ff1e6ad88b0abff706985612
+
+prepare {
+  # remove the nfs entries from /etc/xattr.conf
+  # http://lists.gnu.org/archive/html/bug-coreutils/2019-03/msg00008.html
+  sed -i '/nfs/d' xattr.conf
+}
+
+build {
+  ./configure --libdir=/usr/lib --libexecdir=/usr/lib --prefix=/usr --sysconfdir=/etc
+  make
+}
+
+package {
+  make DESTDIR="$PAXEL_STAGE" install
+}

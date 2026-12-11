@@ -1,0 +1,55 @@
+# glibc 2.44, base package only, from the GNU release tarball.
+#
+# Notes:
+#   - the 2.44 release is used, not the git snapshot that the upstream packaging
+#     builds from, so the version has no snapshot suffix
+#   - not included: the lib32 build, the locale files and locale-gen, the
+#     C.UTF-8 locale, the libalpm hooks, tunables.conf and the systemtap sdt
+#     headers. Those need extra files that are not in this recipe
+#   - the test suite is not run and the info pages are not built
+#   - WARNING: installing this into / replaces the system C library. Install it
+#     into a separate PAXEL_PREFIX unless that is what you want
+#   - depends and makedepends are the upstream lists. paxel installs the names
+#     the repository has; the rest must already be on the system
+
+[glibc]
+version = 2.44
+desc = GNU C Library
+depends = linux-api-headers tzdata filesystem
+makedepends = gd git python
+source = https://ftp.gnu.org/gnu/glibc/glibc-2.44.tar.xz sha256=37f600f2bef3c5e8300147059568b2a2e40a7ad6ccc65ce942556d49429cc667
+
+build {
+  mkdir glibc-build
+  cd glibc-build
+  echo "slibdir=/usr/lib" >> configparms
+  echo "rtlddir=/usr/lib" >> configparms
+  echo "sbindir=/usr/bin" >> configparms
+  echo "rootsbindir=/usr/bin" >> configparms
+  ../configure \
+    --prefix=/usr \
+    --libdir=/usr/lib \
+    --libexecdir=/usr/lib \
+    --with-headers=/usr/include \
+    --enable-bind-now \
+    --enable-cet \
+    --enable-fortify-source \
+    --enable-kernel=4.4 \
+    --enable-multi-arch \
+    --enable-stack-protector=strong \
+    --enable-sframe \
+    --enable-systemtap \
+    --disable-nscd \
+    --disable-profile \
+    --disable-werror
+  make -O
+}
+
+package {
+  make -C glibc-build DESTDIR="$PAXEL_STAGE" install
+  rm -f "$PAXEL_STAGE/etc/ld.so.cache"
+  # shipped in tzdata
+  rm -f "$PAXEL_STAGE"/usr/bin/tzselect "$PAXEL_STAGE"/usr/bin/zdump "$PAXEL_STAGE"/usr/bin/zic
+  install -m644 posix/gai.conf "$PAXEL_STAGE/etc/gai.conf"
+  install -dm755 "$PAXEL_STAGE/usr/lib/locale"
+}

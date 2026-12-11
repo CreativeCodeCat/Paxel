@@ -1,0 +1,34 @@
+# gmp 6.3.0. The source is the GNU release tarball (xz). The gmp-gcc-15.patch
+# file is kept next to this PKGFILE; it fixes the build with GCC 15.
+#
+# Notes:
+#   - the release tarball is used, so the lzip archive and its signature are
+#     not needed
+#   - configure is run without --build; it detects the machine itself
+#   - the test suite (make check) is not run
+#   - depends are the upstream list. paxel installs the names the repository
+#     has; the rest must already be on the system
+
+[gmp]
+version = 6.3.0
+desc = A free library for arbitrary precision arithmetic
+depends = libgcc libstdc++ glibc
+source = https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz sha256=a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898
+source = gmp-gcc-15.patch sha256=fd0f1b48dbe72413efbd9c45f1ca7013d555f46c578446ce3ba202e3a9b96c6c
+
+prepare {
+  patch -p1 < gmp-gcc-15.patch
+  autoreconf -vif
+}
+
+build {
+  # enable shadow stack support
+  LDFLAGS="$LDFLAGS -Wl,-z,shstk" ./configure --prefix=/usr --enable-cxx --enable-fat
+  # fix overlinking
+  sed -i -e 's/ -shared / -Wl,-O1,--as-needed\0/g' libtool
+  make
+}
+
+package {
+  make DESTDIR="$PAXEL_STAGE" install
+}

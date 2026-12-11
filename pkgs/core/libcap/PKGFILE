@@ -1,0 +1,42 @@
+# libcap 2.78. The source is the kernel.org release tarball. The
+# libcap-2.73-cgo-flags.patch file is kept next to this PKGFILE and applied the
+# same way as the upstream packaging does.
+#
+# Notes:
+#   - the release tarball is used instead of the signed git tag
+#   - the Go parts are built with the cgo flags from CFLAGS and LDFLAGS
+#   - the test suite (make test) is not run
+#   - depends and makedepends are the upstream lists. paxel installs the names
+#     the repository has; the rest must already be on the system
+
+[libcap]
+version = 2.78
+desc = POSIX 1003.1e capabilities
+depends = glibc pam
+makedepends = git go linux-api-headers
+source = https://www.kernel.org/pub/linux/libs/security/linux-privs/libcap2/libcap-2.78.tar.xz sha256=0d621e562fd932ccf67b9660fb018e468a683d7b827541df27813228c996bb11
+source = libcap-2.73-cgo-flags.patch sha256=c6f7b96ddf8d537a9dc99940b49dee58b541e7da056a7d3731e250f34187749c
+
+prepare {
+  # provide the cgo flags to go build
+  patch -Np1 -i libcap-2.73-cgo-flags.patch
+}
+
+build {
+  export GOPATH="$PAXEL_SRC/gopath"
+  make CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS" \
+    CGO_REQUIRED=1 GOFLAGS="-buildmode=pie -mod=readonly -modcacherw" \
+    GO_BUILD_FLAGS="-ldflags '-compressdwarf=false -linkmode=external'" \
+    DYNAMIC=yes KERNEL_HEADERS=/usr/include lib=lib prefix=/usr sbindir=bin
+}
+
+package {
+  export GOPATH="$PAXEL_SRC/gopath"
+  make CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS" \
+    CGO_REQUIRED=1 GOFLAGS="-buildmode=pie -mod=readonly -modcacherw" \
+    GO_BUILD_FLAGS="-ldflags '-compressdwarf=false -linkmode=external'" \
+    DESTDIR="$PAXEL_STAGE" RAISE_SETFCAP=no lib=lib prefix=/usr sbindir=bin install
+  install -vDm 644 CHANGELOG README -t "$PAXEL_STAGE/usr/share/doc/libcap/"
+  install -vDm 644 License -t "$PAXEL_STAGE/usr/share/licenses/libcap/"
+  install -vDm 644 pam_cap/capability.conf -t "$PAXEL_STAGE/usr/share/doc/libcap/examples/"
+}
