@@ -20,12 +20,16 @@ install: paxel
 	install -Dm 755 paxel $(DESTDIR)$(PREFIX)/bin/paxel
 	install -Dm 644 man/paxel.1 $(DESTDIR)$(PREFIX)/share/man/man1/paxel.1
 	install -Dm 644 completions/paxel.fish $(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/paxel.fish
+	install -Dm 644 completions/paxel.bash $(DESTDIR)$(PREFIX)/share/bash-completion/completions/paxel
+	install -Dm 644 completions/_paxel $(DESTDIR)$(PREFIX)/share/zsh/site-functions/_paxel
 	install -Dm 644 tldr/paxel.md $(DESTDIR)$(PREFIX)/share/tldr/pages/common/paxel.md
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/paxel
 	rm -f $(DESTDIR)$(PREFIX)/share/man/man1/paxel.1
 	rm -f $(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/paxel.fish
+	rm -f $(DESTDIR)$(PREFIX)/share/bash-completion/completions/paxel
+	rm -f $(DESTDIR)$(PREFIX)/share/zsh/site-functions/_paxel
 	rm -f $(DESTDIR)$(PREFIX)/share/tldr/pages/common/paxel.md
 
 VERSION ?= 0.1.0
