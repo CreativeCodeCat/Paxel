@@ -34,6 +34,8 @@ dist:
 
 # Builds the paxel package into the repository (PAXEL_REPO, see README).
 package: dist paxel
+	sha=$$(sha256sum pkgs/core/paxel/paxel-$(VERSION).tar.gz | cut -d' ' -f1); \
+	sed -i "s|^source = paxel-$(VERSION).tar.gz sha256=.*|source = paxel-$(VERSION).tar.gz sha256=$$sha|" pkgs/core/paxel/PKGFILE
 	./paxel build core/paxel
 
 clean:

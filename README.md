@@ -114,7 +114,7 @@ version = 2.12.1
 desc = Prints a friendly greeting
 depends = libfoo                 optional: installed first, if the repository has it
 source = https://ftpmirror.gnu.org/hello/hello-2.12.1.tar.gz sha256=<hex>
-source = patch-name.patch sha256=SKIP
+source = patch-name.patch sha256=<hex>
 
 prepare {
   patch -Np1 < patch-name.patch
@@ -132,7 +132,8 @@ package {
 
 - `version` is required, and `desc` is optional. `desc` is shown by `search`.
 - `source` is repeatable. A URL is downloaded. A relative path is a local file,
-  copied from the directory the PKGFILE is in. `sha256=SKIP` skips the check.
+  copied from the directory the PKGFILE is in. Every source needs a
+  `sha256=<hex>` value, which is checked before the file is used.
   `.tar*` sources are unpacked with the top-level directory removed.
 - `prepare`, `build` and `package` are shell blocks, run with `sh -e` in the
   build directory. `package` is required. The blocks can use `$PAXEL_SRC`,

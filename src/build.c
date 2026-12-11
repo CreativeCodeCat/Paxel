@@ -24,7 +24,7 @@
  *
  *   [name]
  *   version = 1.2.3
- *   source = https://example.org/name-1.2.3.tar.gz sha256=<hex>   (sha256=SKIP to skip)
+ *   source = https://example.org/name-1.2.3.tar.gz sha256=<hex>   (required)
  *   source = https://example.org/extra.patch
  *   desc = one line          optional; shown by paxel search
  *   depends = libfoo libbar    names of packages this one needs; paxel install
@@ -119,7 +119,7 @@ static const char *url_basename(const char *url)
     return s ? s + 1 : url;
 }
 
-/* "url [sha256=<hex>|sha256=SKIP]" */
+/* "url sha256=<hex>" (sha256 is required) */
 static int parse_source(const char *pkgfile, int lineno, const char *val, struct source *s)
 {
     char opt[128] = "", extra[2];
@@ -133,20 +133,16 @@ static int parse_source(const char *pkgfile, int lineno, const char *val, struct
         return -1;
     }
 
-    s->sha256[0] = '\0';
-    if (opt[0]) {
-        if (strncmp(opt, "sha256=", 7) != 0) {
-            fprintf(stderr, "paxel: %s:%d: expected sha256=<hex> or sha256=SKIP\n", pkgfile, lineno);
-            return -1;
-        }
-        if (strcmp(opt + 7, "SKIP") != 0) {
-            if (strlen(opt + 7) != 64) {
-                fprintf(stderr, "paxel: %s:%d: sha256 must be 64 hex digits\n", pkgfile, lineno);
-                return -1;
-            }
-            snprintf(s->sha256, sizeof s->sha256, "%s", opt + 7);
-        }
+    /* every source must be pinned by a sha256 of its contents */
+    if (strncmp(opt, "sha256=", 7) != 0) {
+        fprintf(stderr, "paxel: %s:%d: a source needs sha256=<64 hex digits>\n", pkgfile, lineno);
+        return -1;
     }
+    if (strlen(opt + 7) != 64 || strspn(opt + 7, "0123456789abcdefABCDEF") != 64) {
+        fprintf(stderr, "paxel: %s:%d: sha256 must be 64 hex digits\n", pkgfile, lineno);
+        return -1;
+    }
+    snprintf(s->sha256, sizeof s->sha256, "%s", opt + 7);
 
     s->is_local = !repo_is_url(s->url);
     if (s->is_local && s->url[0] != '/') {

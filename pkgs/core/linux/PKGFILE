@@ -13,7 +13,7 @@
 version = 7.3.8.arch1
 desc = The Linux kernel and modules
 source = https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.8.tar.xz sha256=92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec
-source = https://github.com/archlinux/linux/releases/download/v7.3.8-arch1/linux-v7.3.8-arch1.patch.zst sha256=SKIP
+source = https://github.com/archlinux/linux/releases/download/v7.3.8-arch1/linux-v7.3.8-arch1.patch.zst sha256=a0ec177eb3a93f03227724b7a509f2aa91f78ed25cbfa24f0758b0b8fc927133
 source = config.x86_64 sha256=8cd138e323903cbed284b44296e2c25905dc99eed8ecc85bf56fd5664e93b8fd
 
 prepare {
