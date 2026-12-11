@@ -1,12 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <ctype.h>
+#include <stdlib.h>
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #include "fs.h"
 #include "paxel.h"
@@ -105,4 +107,37 @@ static int walk(const char *base, const char *rel, FILE *out)
 int list_files(const char *base, FILE *out)
 {
     return walk(base, "", out);
+}
+
+/* 1 if path is inside $HOME (or is $HOME) */
+int path_under_home(const char *path)
+{
+    const char *home = getenv("HOME");
+    if (!home || !*home)
+        return 0;
+    size_t n = strlen(home);
+    while (n > 1 && home[n - 1] == '/')
+        n--;
+    if (strncmp(path, home, n) != 0)
+        return 0;
+    return path[n] == '\0' || path[n] == '/';
+}
+
+/* 1 if path can be written to, or created: checks the nearest existing
+ * ancestor of path. */
+int path_writable(const char *path)
+{
+    char p[PATH_MAX_LEN];
+    snprintf(p, sizeof p, "%s", path);
+    for (;;) {
+        if (file_exists(p))
+            return access(p, W_OK | X_OK) == 0;
+        char *slash = strrchr(p, '/');
+        if (!slash)
+            return 0;
+        if (slash == p)
+            p[1] = '\0';
+        else
+            *slash = '\0';
+    }
 }

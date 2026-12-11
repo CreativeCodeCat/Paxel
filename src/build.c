@@ -747,6 +747,16 @@ int cmd_build(const struct config *c, const char *spec)
               stderr);
         return 1;
     }
+    if (!path_under_home(c->root) && !path_writable(c->root)) {
+        fprintf(stderr, "paxel: PAXEL_ROOT %s is outside your home directory and cannot be "
+                "written to: sudo is needed to build there\n", c->root);
+        return 1;
+    }
+    if (!path_under_home(c->repo) && !path_writable(c->repo)) {
+        fprintf(stderr, "paxel: PAXEL_REPO %s is outside your home directory and cannot be "
+                "written to: sudo is needed to build there\n", c->repo);
+        return 1;
+    }
 
     struct recipe *r = calloc(1, sizeof *r);
     if (!r) {

@@ -432,6 +432,16 @@ static int install_one(const struct config *c, const char *spec, int depth)
         fprintf(stderr, "paxel: bad package spec '%s'\n", spec);
         return 1;
     }
+    if (!path_under_home(c->prefix) && !path_writable(c->prefix)) {
+        fprintf(stderr, "paxel: PAXEL_PREFIX %s is outside your home directory and cannot be "
+                "written to: sudo is needed to install there\n", c->prefix);
+        return 1;
+    }
+    if (!path_under_home(c->root) && !path_writable(c->root)) {
+        fprintf(stderr, "paxel: PAXEL_ROOT %s is outside your home directory and cannot be "
+                "written to: sudo is needed to install there\n", c->root);
+        return 1;
+    }
     if (ensure_dirs(c) < 0)
         return 1;
 
