@@ -56,14 +56,23 @@ The repository location is needed. It is read from, in order:
 
 ```
 # ~/.config/paxel/paxel.conf
+[core]
 repo = https://mirror.example.org/paxel
 no_color = true
+
+[repos]
+enabled = sprite powerup
 ```
 
 `repo` is a directory, or an `http(s)://` URL. `install` and `search` need it
 to be readable; `build` needs a local directory.
 
 `no_color = true` turns colour off, the same as setting `NO_COLOR`.
+
+`enabled` in `[repos]` limits install, search, update and sync to the
+repositories named there (spaces or commas; repeat the line to add more). Without
+it, every repository in `REPOS` is used. A name that `REPOS` does not list is an
+error. `build` is not limited by it.
 
 Other environment variables:
 

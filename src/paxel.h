@@ -4,7 +4,11 @@
 #define PAXEL_VERSION "0.1.0"
 #define PATH_MAX_LEN 4096
 
+#define PAXEL_MAX_ENABLED 32
+
 struct config {
+    int nenabled;                           /* 0: every repository in REPOS is used */
+    char enabled[PAXEL_MAX_ENABLED][128];   /* from "enabled = ..." in paxel.conf   */
     char repo[PATH_MAX_LEN];     /* repository directory or http(s):// base URL */
     char prefix[PATH_MAX_LEN];   /* where package files are installed           */
     char root[PATH_MAX_LEN];     /* state directory                             */

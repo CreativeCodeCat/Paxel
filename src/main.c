@@ -79,12 +79,13 @@ static char *cfg_trim(char *s)
 }
 
 /* Reads $XDG_CONFIG_HOME/paxel/paxel.conf (default ~/.config/paxel/paxel.conf).
- * Lines are "key = value"; '#' starts a comment. Keys:
- *   repo = <directory or URL>
- *   no_color = true | false
+ * Lines are "key = value"; '#' starts a comment. Sections:
+ *   [core]   repo = <directory or URL>, no_color = true | false
+ *   [repos]  enabled = <repository names, separated by spaces or commas>
  * Returns 1 when repo is set, 0 when there is no file or no repo line, -1 on
- * error. *no_color is set only when no_color is given. */
-static int config_file_read(char *out, size_t n, int *no_color)
+ * error. *no_color is set only when no_color is given, and c->enabled is
+ * filled from the enabled lines. */
+static int config_file_read(char *out, size_t n, int *no_color, struct config *c)
 {
     const char *xdg = getenv("XDG_CONFIG_HOME");
     const char *home = getenv("HOME");
@@ -109,6 +110,7 @@ static int config_file_read(char *out, size_t n, int *no_color)
     }
     char line[PATH_MAX_LEN];
     int lineno = 0, found = 0, rc = 0;
+    char section[16] = "";   /* "core" or "repos" once a [section] line has been read */
     while (rc == 0 && fgets(line, sizeof line, f)) {
         lineno++;
         if (!strchr(line, '\n') && !feof(f)) {
@@ -119,14 +121,40 @@ static int config_file_read(char *out, size_t n, int *no_color)
         char *s = cfg_trim(line);
         if (*s == '\0' || *s == '#')
             continue;
+        if (*s == '[') {
+            size_t len = strlen(s);
+            if (s[len - 1] != ']') {
+                fprintf(stderr, "paxel: %s:%d: section name must end with ']'\n", path, lineno);
+                rc = -1;
+                break;
+            }
+            s[len - 1] = '\0';
+            char *name = cfg_trim(s + 1);
+            if (!strcmp(name, "core") || !strcmp(name, "repos")) {
+                snprintf(section, sizeof section, "%s", name);
+            } else {
+                fprintf(stderr, "paxel: %s:%d: unknown section '[%s]' (use [core] or [repos])\n",
+                        path, lineno, name);
+                rc = -1;
+            }
+            continue;
+        }
         char *eq = strchr(s, '=');
         if (!eq) {
-            fprintf(stderr, "paxel: %s:%d: expected 'key = value'\n", path, lineno);
+            fprintf(stderr, "paxel: %s:%d: expected 'key = value' or '[section]'\n", path, lineno);
             rc = -1;
             break;
         }
         *eq = '\0';
         char *key = cfg_trim(s), *val = cfg_trim(eq + 1);
+        if (!strcmp(key, "repo") || !strcmp(key, "no_color") || !strcmp(key, "enabled")) {
+            const char *need = strcmp(key, "enabled") == 0 ? "repos" : "core";
+            if (strcmp(section, need) != 0) {
+                fprintf(stderr, "paxel: %s:%d: '%s' belongs in [%s]\n", path, lineno, key, need);
+                rc = -1;
+                continue;
+            }
+        }
         if (!strcmp(key, "repo")) {
             if (!*val || strlen(val) >= n) {
                 fprintf(stderr, "paxel: %s:%d: bad repo value\n", path, lineno);
@@ -134,6 +162,27 @@ static int config_file_read(char *out, size_t n, int *no_color)
             } else {
                 snprintf(out, n, "%s", val);
                 found = 1;
+            }
+        } else if (!strcmp(key, "enabled")) {
+            if (!*val || strlen(val) >= sizeof line) {
+                fprintf(stderr, "paxel: %s:%d: enabled needs repository names\n", path, lineno);
+                rc = -1;
+                continue;
+            }
+            char copy[PATH_MAX_LEN], *save = NULL;
+            snprintf(copy, sizeof copy, "%s", val);
+            for (char *tok = strtok_r(copy, " \t,", &save); tok && rc == 0;
+                 tok = strtok_r(NULL, " \t,", &save)) {
+                if (!valid_name(tok)) {
+                    fprintf(stderr, "paxel: %s:%d: bad repository name '%s'\n", path, lineno, tok);
+                    rc = -1;
+                } else if (c->nenabled >= PAXEL_MAX_ENABLED) {
+                    fprintf(stderr, "paxel: %s:%d: more than %d enabled repositories\n",
+                            path, lineno, PAXEL_MAX_ENABLED);
+                    rc = -1;
+                } else {
+                    snprintf(c->enabled[c->nenabled++], sizeof c->enabled[0], "%s", tok);
+                }
             }
         } else if (!strcmp(key, "no_color")) {
             if (!strcmp(val, "true") || !strcmp(val, "yes") || !strcmp(val, "on") || !strcmp(val, "1"))
@@ -156,7 +205,8 @@ static int config_file_read(char *out, size_t n, int *no_color)
 static int config_load(struct config *c, int *no_color)
 {
     char file_repo[PATH_MAX_LEN] = "";
-    int file_has_repo = config_file_read(file_repo, sizeof file_repo, no_color);
+    c->nenabled = 0;
+    int file_has_repo = config_file_read(file_repo, sizeof file_repo, no_color, c);
     if (file_has_repo < 0)
         return -1;
     /* PAXEL_REPO wins over the config file */
@@ -434,6 +484,35 @@ static int fetch_repo_index(const struct config *c, const char *repo, char *inde
     return fetch_cached(c, rel, index_out, what);
 }
 
+/* Reads REPOS for install, search, update and sync. When the config has an
+ * enabled line, only those repositories are kept, in REPOS order. An enabled
+ * name that REPOS does not list is an error. build does not use this: it reads
+ * REPOS itself and adds to it. Returns the count, -1 on error. */
+static int repos_load(const struct config *c, const char *path, char names[MAX_REPOS][128])
+{
+    int n = repos_read(path, names);
+    if (n < 0 || c->nenabled == 0)
+        return n;
+    for (int i = 0; i < c->nenabled; i++) {
+        int found = 0;
+        for (int j = 0; j < n && !found; j++)
+            found = strcmp(names[j], c->enabled[i]) == 0;
+        if (!found) {
+            fprintf(stderr, "paxel: enabled repository '%s' is not in REPOS\n", c->enabled[i]);
+            return -1;
+        }
+    }
+    int k = 0;
+    for (int j = 0; j < n; j++) {
+        int on = 0;
+        for (int i = 0; i < c->nenabled && !on; i++)
+            on = strcmp(names[j], c->enabled[i]) == 0;
+        if (on)
+            memmove(names[k++], names[j], 128);
+    }
+    return k;
+}
+
 /* Finds name (at version want, if not empty) in the repositories. repo_only,
  * when set, restricts the search to that repository. Returns 0 found (e and
  * repo_out set), 1 not found, -1 error. Found in more than one repository is
@@ -447,7 +526,7 @@ static int find_in_repos(const struct config *c, const char *repo_only, const ch
     if (fetch_cached(c, "REPOS", list_path, "the repository list") < 0)
         return -1;
     char names[MAX_REPOS][128];
-    int n = repos_read(list_path, names);
+    int n = repos_load(c, list_path, names);
     if (n < 0)
         return -1;
 
@@ -909,7 +988,7 @@ static int cmd_search(const struct config *c, const char *text)
     if (fetch_cached(c, "REPOS", list_path, "the repository list") < 0)
         return 1;
     char names[MAX_REPOS][128];
-    int nrepos = repos_read(list_path, names);
+    int nrepos = repos_load(c, list_path, names);
     if (nrepos < 0)
         return 1;
 
@@ -1006,7 +1085,7 @@ static int cmd_sync(const struct config *c, int offline)
         return 1;
     }
     char names[MAX_REPOS][128];
-    int n = repos_read(list_path, names);
+    int n = repos_load(c, list_path, names);
     if (n < 0)
         return 1;
 
