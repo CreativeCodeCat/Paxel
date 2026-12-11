@@ -35,6 +35,10 @@ Options can go anywhere on the line:
 - `-v` / `--verbose` shows the full output of build steps.
 - `-f` / `--force` reinstalls a package even when that version is installed.
 - `-y` / `--yes` answers yes to questions, such as the update prompt.
+- `build` uninstalls the `makedepends` that it installed, once the build is done.
+  `--keep-makedepends` leaves them installed. Packages that were already installed
+  are never removed. Cleanup also runs when the build fails. The packages a
+  makedepend pulled in through its own `depends` are not removed.
 
 `install`, `search` and `update` download the current indexes each time. If
 the mirror cannot be reached, they use the copy saved by the last `paxel sync`
@@ -89,7 +93,8 @@ in exactly one repository; otherwise use `repo/name`. `search` lists packages
 from all of them.
 
 A package archive has `files/`, the files to install relative to the prefix,
-and `depends`, one dependency name per line. Archives are built with fixed
+`depends`, one dependency name per line, and `install` if the recipe has an
+install script. Archives are built with fixed
 ownership and timestamps, so the same recipe gives the same archive and
 checksum.
 
@@ -135,18 +140,31 @@ package {
   copied from the directory the PKGFILE is in. Every source needs a
   `sha256=<hex>` value, which is checked before the file is used.
   `.tar*` sources are unpacked with the top-level directory removed.
+- `install = <file>` names an install script. The file must also be a `source`
+  (a local file is typical). It is stored in the archive and run after the files
+  are copied into the prefix, with the prefix as the current directory and
+  `$PAXEL_PREFIX` and `$PAXEL_NAME` set. The script is sourced by `sh`, and
+  `post_install` is called if it defines one, otherwise `post_upgrade`. A failure
+  prints a warning; the files stay installed. Only use scripts you trust, because
+  they run as the user who runs `install`, which is root when the prefix is `/`.
+- `makedepends = name ...` lists packages needed only to build. `build` installs
+  the ones the repositories have before it starts, the same way `install` handles
+  `depends`. They are not written to the archive, so `install` does not install
+  them. Names no repository has are left to the system.
+  `build` removes them again after the build, unless `--keep-makedepends` is given.
 - `prepare`, `build` and `package` are shell blocks, run with `sh -e` in the
   build directory. `package` is required. The blocks can use `$PAXEL_SRC`,
   `$PAXEL_STAGE` (the directory that becomes `files/`), `$PAXEL_PREFIX`,
   `$PAXEL_NAME` and `$PAXEL_VERSION`. `CFLAGS` is `-O2 -g` with paths
   remapped, and `SOURCE_DATE_EPOCH=0`.
 
-`build` never builds dependencies. `install` installs the packages listed in
-`depends` that the repository has and that are not installed yet. Names the
-repository does not have, such as `glibc`, are left to the system.
+`build` never builds dependencies. It installs the `makedepends` that the
+repository has and that are not installed yet, and `install` installs the packages
+listed in `depends` the same way. Names the repository does not have, such as
+`glibc`, are left to the system.
 
-Dependencies are not version-checked, and paxel does not install build
-dependencies. Those must already be present on the machine.
+Dependencies are not version-checked. Build tools that the repository does not
+have must already be present on the machine.
 
 ## Layout of the source
 

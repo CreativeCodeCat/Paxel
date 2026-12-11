@@ -25,4 +25,16 @@ extern int paxel_verbose;
 /* Set by -f (main.c): reinstall even when this version is already installed. */
 extern int paxel_force;
 
+/* Set by --keep-makedepends (main.c): build leaves the makedepends it installed. */
+extern int paxel_keep_makedepends;
+
+/* main.c: installs one dependency name from the repositories when it is not
+ * installed yet. kind is "dependency" or "makedepend", for the messages.
+ * Names no repository has are left to the system.
+ * Returns 1 when it installed the package now, 0 when nothing was needed or the
+ * name is not in a repository, -1 on error. */
+int install_dependency(const struct config *c, const char *dep, const char *kind, int depth);
+/* main.c: uninstalls a package by name. 0 on success, -1 on error. */
+int remove_installed(const struct config *c, const char *name);
+
 #endif

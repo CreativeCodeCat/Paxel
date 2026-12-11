@@ -70,6 +70,9 @@ struct recipe {
     char desc[256];               /* one-line description, from "desc = ..." */
     char *depends[MAX_DEPENDS];   /* package names, from "depends = ..." */
     int ndepends;
+    char *install;                /* install script, a source file name, from "install = ..." */
+    char *makedepends[MAX_DEPENDS];  /* needed only to build, from "makedepends = ..." */
+    int nmakedepends;
 };
 
 #define JOIN(dst, a, b)                                                   \
@@ -95,8 +98,11 @@ static void free_recipe(struct recipe *r)
     free(r->prepare);
     free(r->build);
     free(r->package);
+    free(r->install);
     for (int i = 0; i < r->ndepends; i++)
         free(r->depends[i]);
+    for (int i = 0; i < r->nmakedepends; i++)
+        free(r->makedepends[i]);
     free(r);
 }
 
@@ -297,23 +303,40 @@ static int load_recipe(const char *pkgfile, const char *name, struct recipe *r)
             } else {
                 snprintf(r->desc, sizeof r->desc, "%s", val);
             }
-        } else if (!strcmp(key, "depends")) {
+        } else if (!strcmp(key, "depends") || !strcmp(key, "makedepends")) {
+            /* makedepends is kept apart: build installs it, and it is not
+             * written to the archive's depends file */
+            int make = key[0] == 'm';
+            char **list = make ? r->makedepends : r->depends;
+            int *count = make ? &r->nmakedepends : &r->ndepends;
             char copy[MAX_LINE], *save = NULL;
             snprintf(copy, sizeof copy, "%s", val);
             for (char *tok = strtok_r(copy, " \t", &save); tok && rc == 0;
                  tok = strtok_r(NULL, " \t", &save)) {
                 if (!valid_name(tok)) {
-                    fprintf(stderr, "paxel: %s:%d: bad dependency name '%s'\n", pkgfile, lineno, tok);
+                    fprintf(stderr, "paxel: %s:%d: bad %s name '%s'\n", pkgfile, lineno, key, tok);
                     rc = -1;
-                } else if (r->ndepends >= MAX_DEPENDS) {
-                    fprintf(stderr, "paxel: %s:%d: more than %d dependencies\n", pkgfile, lineno, MAX_DEPENDS);
+                } else if (*count >= MAX_DEPENDS) {
+                    fprintf(stderr, "paxel: %s:%d: more than %d %s entries\n", pkgfile, lineno, MAX_DEPENDS, key);
                     rc = -1;
-                } else if (!(r->depends[r->ndepends] = strdup(tok))) {
+                } else if (!(list[*count] = strdup(tok))) {
                     fputs("paxel: out of memory\n", stderr);
                     rc = -1;
                 } else {
-                    r->ndepends++;
+                    (*count)++;
                 }
+            }
+        } else if (!strcmp(key, "install")) {
+            if (!*val || strchr(val, '/') || !strcmp(val, ".") || !strcmp(val, "..")) {
+                fprintf(stderr, "paxel: %s:%d: install must be a plain file name, got '%s'\n",
+                        pkgfile, lineno, val);
+                rc = -1;
+            } else if (r->install) {
+                fprintf(stderr, "paxel: %s:%d: install is given twice\n", pkgfile, lineno);
+                rc = -1;
+            } else if (!(r->install = strdup(val))) {
+                fputs("paxel: out of memory\n", stderr);
+                rc = -1;
             }
         } else {
             fprintf(stderr, "paxel: %s:%d: unknown key '%s'\n", pkgfile, lineno, key);
@@ -619,8 +642,28 @@ static int build_package(const struct config *c, const char *name, const char *r
     snprintf(label, sizeof label, "[%d/%d] pack %s", ++step, total, pkg_file);
     /* Fixed order, timestamps and owners, so the same build always produces
      * the same archive and checksum. zstd writes no file name or time. */
-    char *tar_c[] = {"tar", "--sort=name", "--mtime=@0", "--owner=0", "--group=0",
-                     "--numeric-owner", "--zstd", "-cf", pkg_path, "-C", dest, "files", "depends", NULL};
+    /* the install script, if the recipe has one, is copied from the sources
+     * into dest/install and goes into the archive root too */
+    if (r->install) {
+        char src_install[PATH_MAX_LEN], dest_install[PATH_MAX_LEN];
+        JOIN(src_install, src, r->install);
+        JOIN(dest_install, dest, "install");
+        if (!file_exists(src_install)) {
+            fprintf(stderr, "paxel: install script '%s' is not one of the sources\n", r->install);
+            return 1;
+        }
+        char *cp_install[] = {"cp", "-f", src_install, dest_install, NULL};
+        if (run_cmd(NULL, cp_install, NULL) < 0) {
+            fprintf(stderr, "paxel: cannot copy install script '%s'\n", r->install);
+            return 1;
+        }
+    }
+    char *tar_c[16] = {"tar", "--sort=name", "--mtime=@0", "--owner=0", "--group=0",
+                       "--numeric-owner", "--zstd", "-cf", pkg_path, "-C", dest, "files", "depends"};
+    int ntar = 13;
+    if (r->install)
+        tar_c[ntar++] = "install";
+    tar_c[ntar] = NULL;
     if (ui_run(label, NULL, tar_c, NULL, log_path, NULL, -1) < 0)
         return 1;
 
@@ -760,8 +803,34 @@ int cmd_build(const struct config *c, const char *spec)
         return 1;
     }
     int rc = 1;
-    if (load_recipe(pkgfile, name, r) == 0)
-        rc = build_package(c, name, repo, r);
+    if (load_recipe(pkgfile, name, r) == 0) {
+        /* makedepends are installed from the repositories before the build starts.
+         * made_here marks the ones this run installed, so cleanup removes only those. */
+        int made_here[MAX_DEPENDS] = {0};
+        rc = 0;
+        for (int i = 0; i < r->nmakedepends && rc == 0; i++) {
+            int got = install_dependency(c, r->makedepends[i], "makedepend", 0);
+            if (got < 0)
+                rc = 1;
+            else if (got == 1)
+                made_here[i] = 1;
+        }
+        if (rc == 0)
+            rc = build_package(c, name, repo, r);
+
+        /* runs whether or not the build worked; last installed, first removed */
+        if (!paxel_keep_makedepends) {
+            for (int i = r->nmakedepends - 1; i >= 0; i--) {
+                if (!made_here[i])
+                    continue;
+                if (remove_installed(c, r->makedepends[i]) < 0)
+                    fprintf(stderr, "paxel: could not remove makedepend %s\n", r->makedepends[i]);
+                else
+                    printf("%s\xe2\x9c\x93%s removed makedepend %s\n", col_green, col_reset,
+                           r->makedepends[i]);   /* ✓ */
+            }
+        }
+    }
     free_recipe(r);
     return rc;
 }

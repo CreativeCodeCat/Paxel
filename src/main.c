@@ -30,6 +30,7 @@
     "  -v, --verbose  show the full output of build steps\n"              \
     "  -f, --force    reinstall even if this version is already installed\n" \
     "  -y, --yes      answer yes to questions, such as the update prompt\n"    \
+    "  --keep-makedepends  build: leave the makedepends it installed in place\n" \
     "\n"                                                                  \
     "environment:\n"                                                      \
     "  PAXEL_REPO     repository directory or http(s):// URL (required, or set\n" \
@@ -478,6 +479,38 @@ static int find_in_repos(const struct config *c, const char *repo_only, const ch
 /* Installs the packages listed in the archive's depends file that the
  * repository has and that are not installed yet. Names the repository does
  * not have (system packages such as glibc) are left alone. */
+int install_dependency(const struct config *c, const char *dep, const char *kind, int depth)
+{
+    if (!valid_name(dep)) {
+        fprintf(stderr, "paxel: bad dependency name '%s'\n", dep);
+        return -1;
+    }
+    char db_file[PATH_MAX_LEN];
+    if (path_join(db_file, c->db, dep) < 0)
+        return -1;
+    if (file_exists(db_file))
+        return 0;
+
+    struct entry e;
+    char dep_repo[256];
+    int r = find_in_repos(c, NULL, dep, "", &e, dep_repo);
+    if (r < 0)
+        return -1;
+    if (r > 0)
+        return 0;   /* not in any repository: the system must provide it */
+    if (depth >= MAX_INSTALL_DEPTH) {
+        fprintf(stderr, "paxel: dependencies nested more than %d deep (at %s)\n",
+                MAX_INSTALL_DEPTH, dep);
+        return -1;
+    }
+    printf("%s==>%s %s %s\n", col_blue, col_reset, kind, dep);
+    if (install_one(c, dep, depth + 1) != 0) {
+        fprintf(stderr, "paxel: cannot install %s %s\n", kind, dep);
+        return -1;
+    }
+    return 1;
+}
+
 static int install_depends(const struct config *c, const char *stage, int depth)
 {
     char depfile[PATH_MAX_LEN];
@@ -493,39 +526,10 @@ static int install_depends(const struct config *c, const char *stage, int depth)
         char dep[128];
         if (sscanf(line, "%127s", dep) != 1)
             continue;
-        if (!valid_name(dep)) {
-            fprintf(stderr, "paxel: bad dependency name '%s'\n", dep);
+        if (install_dependency(c, dep, "dependency", depth) < 0) {
             rc = -1;
             break;
         }
-        char db_file[PATH_MAX_LEN];
-        if (path_join(db_file, c->db, dep) < 0) {
-            rc = -1;
-            break;
-        }
-        if (file_exists(db_file))
-            continue;
-
-        struct entry e;
-        char dep_repo[256];
-        int r = find_in_repos(c, NULL, dep, "", &e, dep_repo);
-        if (r < 0) {
-            rc = -1;
-        } else if (r == 0) {
-            if (depth >= MAX_INSTALL_DEPTH) {
-                fprintf(stderr, "paxel: dependencies nested more than %d deep (at %s)\n",
-                        MAX_INSTALL_DEPTH, dep);
-                rc = -1;
-            } else {
-                printf("%s==>%s dependency %s\n", col_blue, col_reset, dep);
-                if (install_one(c, dep, depth + 1) != 0) {
-                    fprintf(stderr, "paxel: cannot install dependency %s\n", dep);
-                    rc = -1;
-                }
-            }
-        }
-        if (rc != 0)
-            break;
     }
     fclose(f);
     return rc;
@@ -546,6 +550,26 @@ static int check_install_paths(const struct config *c)
         return -1;
     }
     return 0;
+}
+
+/* Runs the package's install script once its files are in the prefix. The
+ * script is sourced by sh with the prefix as the current directory, and
+ * post_install is called if the script defines it, otherwise post_upgrade. A
+ * failure is only a warning, because the files are already in place. */
+static void run_install_script(const struct config *c, const char *script, const char *name)
+{
+    char penv[PATH_MAX_LEN + 32], nenv[160];
+    snprintf(penv, sizeof penv, "PAXEL_PREFIX=%s", c->prefix);
+    snprintf(nenv, sizeof nenv, "PAXEL_NAME=%s", name);
+    char *sh[] = {"sh", "-c",
+                  ". \"$1\" || exit 1\n"
+                  "if command -v post_install >/dev/null 2>&1; then post_install\n"
+                  "elif command -v post_upgrade >/dev/null 2>&1; then post_upgrade\n"
+                  "fi",
+                  "paxel-install", (char *)script, NULL};
+    const char *envs[] = {penv, nenv, NULL};
+    if (run_cmd(c->prefix, sh, envs) < 0)
+        fprintf(stderr, "paxel: warning: install script of %s failed\n", name);
 }
 
 static int install_one(const struct config *c, const char *spec, int depth)
@@ -720,11 +744,22 @@ static int install_one(const struct config *c, const char *spec, int depth)
         return 1;
     }
 
+    /* 6b. the package's install script, if the archive has one */
+    char script[PATH_MAX_LEN];
+    JOIN(script, stage, "install");
+    if (file_exists(script))
+        run_install_script(c, script, name);
+
     /* 7. done */
     rm_tree(stage);
     printf("%s\xe2\x9c\x93%s installed %s%s %s%s\n", col_green, col_reset, col_bold, name,
            e.version, col_reset);   /* ✓ */
     return 0;
+}
+
+int remove_installed(const struct config *c, const char *name)
+{
+    return remove_package(c, name) < 0 ? -1 : 0;
 }
 
 static int cmd_uninstall(const struct config *c, const char *name)
@@ -1029,6 +1064,7 @@ static int cmd_update(const struct config *c, const char *only)
 
 int paxel_verbose = 0;
 int paxel_force = 0;
+int paxel_keep_makedepends = 0;
 
 int main(int argc, char **argv)
 {
@@ -1039,6 +1075,8 @@ int main(int argc, char **argv)
             paxel_verbose = 1;
         else if (!strcmp(argv[i], "-f") || !strcmp(argv[i], "--force"))
             paxel_force = 1;
+        else if (!strcmp(argv[i], "--keep-makedepends"))
+            paxel_keep_makedepends = 1;
         else if (!strcmp(argv[i], "-y") || !strcmp(argv[i], "--yes"))
             paxel_yes = 1;
         else
