@@ -1,0 +1,39 @@
+# Steam, from the Arch PKGBUILD (1.0.0.87-3). The sources are Valve's beta
+# archive; the sha512 and b2sum values in the PKGBUILD were checked against
+# these files.
+#
+# Differences from the PKGBUILD:
+#   - one package: steam-devices (the udev rules) is installed by this package
+#     instead of as a split package
+#   - no dependency checks: the runtime libraries (including the lib32-* ones
+#     for multilib) and udev must already be installed
+#   - the optional packages (ntsync-autoload, polkit, xdg-desktop-portal-impl,
+#     xorg-fonts-misc) are not checked
+
+[steam]
+version = 1.0.0.87
+source = https://repo.steampowered.com/steam/archive/beta/steam_1.0.0.87.tar.gz sha256=649375d2f9377f8009aaf3e2ff09978041eb9114897d9c5a3886f1d82e27ba1f
+source = https://repo.steampowered.com/steam/archive/beta/steam_1.0.0.87.dsc sha256=39f27cb743899372b790be1601e748e9e2c5f3140e80b19723fc421d3081e3fb
+source = steam.sh sha256=8b7af08f22f285e6ab08c2a50e2df2433626365beeb52eca682777eaa1856bd4
+
+package {
+  make DESTDIR="$PAXEL_STAGE" install
+
+  mv "$PAXEL_STAGE/usr/bin/steam" "$PAXEL_STAGE/usr/lib/steam/steam"
+  install -Dm 755 steam.sh "$PAXEL_STAGE/usr/bin/steam"
+
+  install -d "$PAXEL_STAGE/usr/share/licenses/steam"
+  ln -s "../../doc/steam/steam_subscriber_agreement.txt" "$PAXEL_STAGE/usr/share/licenses/steam/"
+  install -Dm 644 debian/changelog -t "$PAXEL_STAGE/usr/share/doc/steam"
+
+  # blank steamdeps because apt-get
+  ln -sf true "$PAXEL_STAGE/usr/bin/steamdeps"
+
+  # steam-devices
+  install -Dm 644 subprojects/steam-devices/LICENSE \
+    "$PAXEL_STAGE/usr/share/licenses/steam/LICENSE-steam-devices"
+  install -Dm 644 subprojects/steam-devices/60-steam-input.rules \
+    "$PAXEL_STAGE/usr/lib/udev/rules.d/60-steam-input.rules"
+  install -Dm 644 subprojects/steam-devices/60-steam-vr.rules \
+    "$PAXEL_STAGE/usr/lib/udev/rules.d/60-steam-vr.rules"
+}
