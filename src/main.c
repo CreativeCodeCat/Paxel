@@ -552,12 +552,78 @@ static int check_install_paths(const struct config *c)
     return 0;
 }
 
+/* Joins rel onto base; an empty rel gives base itself. */
+static int join_rel(char *out, size_t n, const char *base, const char *rel)
+{
+    if (!rel[0])
+        return snprintf(out, n, "%s", base) < (int)n ? 0 : -1;
+    return path_join(out, base, rel);
+}
+
+/* Checks that every directory the staged files would be copied into can be
+ * written to, before anything in the prefix changes. An existing file is
+ * replaced by the copy, so only its directory has to be writable. Prints the
+ * sudo message and returns -1 on the first directory that cannot be written. */
+static int check_targets(const char *files_dir, const char *prefix, const char *rel)
+{
+    char src[PATH_MAX_LEN], dst[PATH_MAX_LEN];
+    if (join_rel(src, sizeof src, files_dir, rel) < 0 || join_rel(dst, sizeof dst, prefix, rel) < 0)
+        return -1;
+
+    DIR *d = opendir(src);
+    if (!d) {
+        fprintf(stderr, "paxel: cannot read %s: %s\n", src, strerror(errno));
+        return -1;
+    }
+    int dir_ok = path_writable(dst);   /* dst may not exist yet: its nearest parent is checked */
+    int rc = 0;
+    struct dirent *de;
+    while (rc == 0 && (de = readdir(d))) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+            continue;
+        char child_rel[PATH_MAX_LEN], child_src[PATH_MAX_LEN];
+        if (rel[0]) {
+            if (snprintf(child_rel, sizeof child_rel, "%s/%s", rel, de->d_name) >= (int)sizeof child_rel) {
+                rc = -1;
+                break;
+            }
+        } else if (snprintf(child_rel, sizeof child_rel, "%s", de->d_name) >= (int)sizeof child_rel) {
+            rc = -1;
+            break;
+        }
+        if (join_rel(child_src, sizeof child_src, files_dir, child_rel) < 0) {
+            rc = -1;
+            break;
+        }
+        struct stat st;
+        if (lstat(child_src, &st) < 0) {
+            rc = -1;
+            break;
+        }
+        if (S_ISDIR(st.st_mode))
+            rc = check_targets(files_dir, prefix, child_rel);
+        else if (!dir_ok) {
+            fprintf(stderr, "paxel: cannot write to %s: sudo is needed to install there\n", dst);
+            rc = -1;
+        }
+    }
+    closedir(d);
+    return rc;
+}
+
 /* Runs the package's install script once its files are in the prefix. The
  * script is sourced by sh with the prefix as the current directory, and
  * post_install is called if the script defines it, otherwise post_upgrade. A
  * failure is only a warning, because the files are already in place. */
 static void run_install_script(const struct config *c, const char *script, const char *name)
 {
+    /* the scripts edit system files such as etc/shells, so they only run when
+     * the prefix is the system root. A user prefix such as $HOME/.local skips them. */
+    if (strcmp(c->prefix, "/") != 0) {
+        printf("%s==>%s install script of %s not run: PAXEL_PREFIX is not /\n",
+               col_blue, col_reset, name);
+        return;
+    }
     char penv[PATH_MAX_LEN + 32], nenv[160];
     snprintf(penv, sizeof penv, "PAXEL_PREFIX=%s", c->prefix);
     snprintf(nenv, sizeof nenv, "PAXEL_NAME=%s", name);
@@ -713,7 +779,14 @@ static int install_one(const struct config *c, const char *spec, int depth)
         }
     }
 
-    /* 6. record manifest, then copy files into the prefix.
+    /* 6. check permissions first, so a reinstall that cannot write the prefix
+     *    changes nothing (the old version stays installed). */
+    if (check_targets(files, c->prefix, "") < 0) {
+        rm_tree(stage);
+        return 1;
+    }
+
+    /* 6b. record manifest, then copy files into the prefix.
      *    The manifest is written first so a failed copy can be rolled back. */
     if (write_manifest(tmp_db, e.version, files) < 0) {
         unlink(tmp_db);
@@ -736,7 +809,9 @@ static int install_one(const struct config *c, const char *spec, int depth)
     char src[PATH_MAX_LEN];
     if (snprintf(src, sizeof src, "%s/.", files) >= (int)sizeof src)
         return 1;
-    char *cp[] = {"cp", "-a", src, (char *)c->prefix, NULL};
+    /* --remove-destination: a read-only file from an older version is replaced,
+     * not written to, so the check above only needs the directories */
+    char *cp[] = {"cp", "-a", "--remove-destination", src, (char *)c->prefix, NULL};
     if (run_cmd(NULL, cp, NULL) < 0) {
         fprintf(stderr, "paxel: copying files into '%s' failed; rolling back\n", c->prefix);
         remove_package(c, name);
@@ -744,7 +819,7 @@ static int install_one(const struct config *c, const char *spec, int depth)
         return 1;
     }
 
-    /* 6b. the package's install script, if the archive has one */
+    /* 6c. the package's install script, if the archive has one */
     char script[PATH_MAX_LEN];
     JOIN(script, stage, "install");
     if (file_exists(script))

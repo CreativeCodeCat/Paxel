@@ -144,7 +144,8 @@ package {
   (a local file is typical). It is stored in the archive and run after the files
   are copied into the prefix, with the prefix as the current directory and
   `$PAXEL_PREFIX` and `$PAXEL_NAME` set. The script is sourced by `sh`, and
-  `post_install` is called if it defines one, otherwise `post_upgrade`. A failure
+  `post_install` is called if it defines one, otherwise `post_upgrade`. It only
+  runs when `PAXEL_PREFIX` is `/`; other prefixes print a note and skip it. A failure
   prints a warning; the files stay installed. Only use scripts you trust, because
   they run as the user who runs `install`, which is root when the prefix is `/`.
 - `makedepends = name ...` lists packages needed only to build. `build` installs

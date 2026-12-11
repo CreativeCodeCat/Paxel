@@ -7,8 +7,9 @@
 #
 # Differences from the PKGBUILD:
 #   - the GPG signatures (.sig files) are not checked; sha256 is used instead
-#   - bash.install is run after install, with paxel's post_install or
-#     post_upgrade rule (see README); it adds bash to etc/shells
+#   - bash.install is run after install when PAXEL_PREFIX is /, with paxel's
+#     post_install or post_upgrade rule (see README); it adds bash to etc/shells.
+#     Other prefixes skip it.
 #   - the test suite (make check) is not run
 #   - depends lists readline, ncurses and glibc; paxel only installs the ones
 #     the repository has. bash-completion (optional) is not listed.

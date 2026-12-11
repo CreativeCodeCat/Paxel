@@ -4,7 +4,7 @@
 [paxel]
 version = 0.1.0
 desc = A small package manager written in C that uses fork, exec and wait
-source = paxel-0.1.0.tar.gz sha256=5c660670a256e1a22a83e1e76a6262a766e1853db3228de94494ec1ddad0fd00
+source = paxel-0.1.0.tar.gz sha256=4fb66b889f2fb875fe824a70f276f1c772de7e2f80c58626292a41d5c909c8ca
 
 build {
   make
