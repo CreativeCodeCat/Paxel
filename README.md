@@ -1,0 +1,151 @@
+# paxel
+
+A small package manager written in C. Every external program is started with
+`fork`, `exec` and `wait`; `system()` is never used.
+
+paxel installs packages from a repository, and builds packages from upstream
+source using recipes in `pkgs/`. Recipes follow the layout of Arch's PKGBUILD
+files, in a simpler format described below.
+
+## Build
+
+```
+make
+```
+
+Needs a C11 compiler and `make`. The tools used by the recipes (tar, zstd,
+curl, sha256sum, sh, patch, and so on) must be installed for the packages that
+use them.
+
+## Usage
+
+```
+paxel install [repo/]<name>[@version]   download, verify and install a package
+paxel uninstall <name>                  uninstall an installed package
+paxel list                              list installed packages
+paxel build [repo/]<name>               build a package from pkgs/ into the repository
+paxel search [text]                     list repository packages whose name contains text
+paxel help                              show usage
+```
+
+`-v` (or `--verbose`) shows the full output of build steps instead of a
+progress line.
+
+Output is coloured when stdout is a terminal. Set `NO_COLOR` to turn colour off.
+
+## Configuration
+
+The repository location is needed. It is read from, in order:
+
+1. the `PAXEL_REPO` environment variable, and
+2. `repo = ...` in `$XDG_CONFIG_HOME/paxel/paxel.conf`
+   (default `~/.config/paxel/paxel.conf`).
+
+```
+# ~/.config/paxel/paxel.conf
+repo = https://mirror.example.org/paxel
+```
+
+The value is a directory, or an `http(s)://` URL. `install` and `search` need
+it to be readable; `build` needs a local directory.
+
+Other environment variables:
+
+| Variable       | Default       | Meaning                              |
+|----------------|---------------|--------------------------------------|
+| `PAXEL_PREFIX` | `~/.local`    | where package files are installed    |
+| `PAXEL_ROOT`   | `~/.paxel`    | state: cache, installed-package db, build and staging areas |
+
+## Repository layout
+
+A repository is a directory, or a web directory with the same layout:
+
+```
+REPOS                              names of the repositories, one per line
+core/INDEX                         one line per package in the repository
+core/hello-2.12.1.pkg.list.tar.zst
+community/INDEX
+community/xmenu-2021.12.01.pkg.list.tar.zst
+```
+
+Each `INDEX` line is `name version sha256 file [description]`. The last
+matching line wins when no version is given.
+
+`install` looks a name up in every repository in `REPOS`. A bare name must be
+in exactly one repository; otherwise use `repo/name`. `search` lists packages
+from all of them.
+
+A package archive has `files/`, the files to install relative to the prefix,
+and `depends`, one dependency name per line. Archives are built with fixed
+ownership and timestamps, so the same recipe gives the same archive and
+checksum.
+
+## Packages (`pkgs/`)
+
+Recipes are grouped by repository: `pkgs/<repo>/<name>/PKGFILE`. Local files
+used by a recipe sit next to it.
+
+```
+pkgs/core/hello/PKGFILE
+pkgs/core/linux/PKGFILE          and config.x86_64, a local source
+pkgs/extra/fastfetch/PKGFILE
+pkgs/community/anymeal/PKGFILE
+pkgs/multilib/steam/PKGFILE      and steam.sh, a local source
+```
+
+A PKGFILE has one `[name]` section per package:
+
+```
+[hello]
+version = 2.12.1
+desc = Prints a friendly greeting
+depends = libfoo                 optional: installed first, if the repository has it
+source = https://ftpmirror.gnu.org/hello/hello-2.12.1.tar.gz sha256=<hex>
+source = patch-name.patch sha256=SKIP
+
+prepare {
+  patch -Np1 < patch-name.patch
+}
+
+build {
+  ./configure --prefix=/
+  make
+}
+
+package {
+  make install DESTDIR="$PAXEL_STAGE"
+}
+```
+
+- `version` is required, and `desc` is optional. `desc` is shown by `search`.
+- `source` is repeatable. A URL is downloaded. A relative path is a local file,
+  copied from the directory the PKGFILE is in. `sha256=SKIP` skips the check.
+  `.tar*` sources are unpacked with the top-level directory removed.
+- `prepare`, `build` and `package` are shell blocks, run with `sh -e` in the
+  build directory. `package` is required. The blocks can use `$PAXEL_SRC`,
+  `$PAXEL_STAGE` (the directory that becomes `files/`), `$PAXEL_PREFIX`,
+  `$PAXEL_NAME` and `$PAXEL_VERSION`. `CFLAGS` is `-O2 -g` with paths
+  remapped, and `SOURCE_DATE_EPOCH=0`.
+
+`build` never builds dependencies. `install` installs the packages listed in
+`depends` that the repository has and that are not installed yet. Names the
+repository does not have, such as `glibc`, are left to the system.
+
+Dependencies are not version-checked, and paxel does not install build
+dependencies. Those must already be present on the machine.
+
+## Layout of the source
+
+```
+src/main.c    commands, install and uninstall
+src/proc.c    fork, exec and wait
+src/ui.c      progress lines and colour
+src/repo.c    repository files, URLs, checksums
+src/build.c   PKGFILE parser and package builds
+src/fs.c      paths and file helpers
+*.h           one header per module; paxel.h holds the shared structs
+```
+
+## Licence
+
+GPL-3.0. See [LICENSE](LICENSE).
