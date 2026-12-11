@@ -14,6 +14,7 @@
 #define PKGFILE_NAME "PKGFILE"  /* read from pkgs/<repo>/<name>/PKGFILE */
 #define MAX_SOURCES 32
 #define MAX_LINE 4096
+#define MAX_DEPENDS 64
 
 /* PKGFILE format (one [name] section per package):
  *
@@ -21,6 +22,8 @@
  *   version = 1.2.3
  *   source = https://example.org/name-1.2.3.tar.gz sha256=<hex>   (sha256=SKIP to skip)
  *   source = https://example.org/extra.patch
+ *   depends = libfoo libbar    names of packages this one needs; paxel install
+ *                              installs those that the repository has
  *
  *   prepare {          optional, runs after sources are fetched
  *     patch -Np1 < ../extra.patch
@@ -59,6 +62,8 @@ struct recipe {
     char *prepare;     /* block text, NULL when absent */
     char *build;
     char *package;
+    char *depends[MAX_DEPENDS];   /* package names, from "depends = ..." */
+    int ndepends;
 };
 
 #define JOIN(dst, a, b)                                                   \
@@ -84,6 +89,8 @@ static void free_recipe(struct recipe *r)
     free(r->prepare);
     free(r->build);
     free(r->package);
+    for (int i = 0; i < r->ndepends; i++)
+        free(r->depends[i]);
     free(r);
 }
 
@@ -279,6 +286,24 @@ static int load_recipe(const char *pkgfile, const char *name, struct recipe *r)
                 r->nsources++;
             } else {
                 rc = -1;
+            }
+        } else if (!strcmp(key, "depends")) {
+            char copy[MAX_LINE], *save = NULL;
+            snprintf(copy, sizeof copy, "%s", val);
+            for (char *tok = strtok_r(copy, " \t", &save); tok && rc == 0;
+                 tok = strtok_r(NULL, " \t", &save)) {
+                if (!valid_name(tok)) {
+                    fprintf(stderr, "paxel: %s:%d: bad dependency name '%s'\n", pkgfile, lineno, tok);
+                    rc = -1;
+                } else if (r->ndepends >= MAX_DEPENDS) {
+                    fprintf(stderr, "paxel: %s:%d: more than %d dependencies\n", pkgfile, lineno, MAX_DEPENDS);
+                    rc = -1;
+                } else if (!(r->depends[r->ndepends] = strdup(tok))) {
+                    fputs("paxel: out of memory\n", stderr);
+                    rc = -1;
+                } else {
+                    r->ndepends++;
+                }
             }
         } else {
             fprintf(stderr, "paxel: %s:%d: unknown key '%s'\n", pkgfile, lineno, key);
@@ -529,14 +554,29 @@ static int build_package(const struct config *c, const char *name, struct recipe
     if (run_block(label, r->package, c, name, r->version, src, abs_files, log_path) < 0)
         return 1;
 
-    /* 4. pack dest/files/ as <name>-<version>.pkg.list.tar.zst. The archive root
-     *    is files/, which is what paxel install expects. */
+    /* the dependency list goes into the archive next to files/; paxel install reads it */
+    char deps_file[PATH_MAX_LEN];
+    JOIN(deps_file, dest, "depends");
+    FILE *df = fopen(deps_file, "w");
+    if (!df) {
+        fprintf(stderr, "paxel: cannot write %s: %s\n", deps_file, strerror(errno));
+        return 1;
+    }
+    for (int i = 0; i < r->ndepends; i++)
+        fprintf(df, "%s\n", r->depends[i]);
+    if (fclose(df) != 0) {
+        fprintf(stderr, "paxel: cannot write %s: %s\n", deps_file, strerror(errno));
+        return 1;
+    }
+
+    /* 4. pack dest/files/ and dest/depends as <name>-<version>.pkg.list.tar.zst.
+     *    The archive root is files/ and depends, which is what paxel install expects. */
     JOIN(log_path, base, "pack.log");
     snprintf(label, sizeof label, "[%d/%d] pack %s", ++step, total, pkg_file);
     /* Fixed order, timestamps and owners, so the same build always produces
      * the same archive and checksum. zstd writes no file name or time. */
     char *tar_c[] = {"tar", "--sort=name", "--mtime=@0", "--owner=0", "--group=0",
-                     "--numeric-owner", "--zstd", "-cf", pkg_path, "-C", dest, "files", NULL};
+                     "--numeric-owner", "--zstd", "-cf", pkg_path, "-C", dest, "files", "depends", NULL};
     if (ui_run(label, NULL, tar_c, NULL, log_path, NULL, -1) < 0)
         return 1;
 

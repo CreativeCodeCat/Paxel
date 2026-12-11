@@ -196,7 +196,66 @@ static int split_spec(const char *spec, char *name, size_t nsz, char *want, size
     return 0;
 }
 
-static int cmd_install(const struct config *c, const char *spec)
+#define MAX_INSTALL_DEPTH 16
+
+static int install_one(const struct config *c, const char *spec, int depth);
+
+/* Installs the packages listed in the archive's depends file that the
+ * repository has and that are not installed yet. Names the repository does
+ * not have (system packages such as glibc) are left alone. */
+static int install_depends(const struct config *c, const char *stage, const char *index, int depth)
+{
+    char depfile[PATH_MAX_LEN];
+    if (path_join(depfile, stage, "depends") < 0)
+        return -1;
+    FILE *f = fopen(depfile, "r");
+    if (!f)
+        return 0;   /* packages built before depends existed have none */
+
+    char line[256];
+    int rc = 0;
+    while (rc == 0 && fgets(line, sizeof line, f)) {
+        char dep[128];
+        if (sscanf(line, "%127s", dep) != 1)
+            continue;
+        if (!valid_name(dep)) {
+            fprintf(stderr, "paxel: bad dependency name '%s'\n", dep);
+            rc = -1;
+            break;
+        }
+        char db_file[PATH_MAX_LEN];
+        if (path_join(db_file, c->db, dep) < 0) {
+            rc = -1;
+            break;
+        }
+        if (file_exists(db_file))
+            continue;
+
+        struct entry e;
+        int r = repo_lookup(index, dep, "", &e);
+        if (r < 0) {
+            rc = -1;
+        } else if (r == 0) {
+            if (depth >= MAX_INSTALL_DEPTH) {
+                fprintf(stderr, "paxel: dependencies nested more than %d deep (at %s)\n",
+                        MAX_INSTALL_DEPTH, dep);
+                rc = -1;
+            } else {
+                printf("%s==>%s dependency %s\n", col_blue, col_reset, dep);
+                if (install_one(c, dep, depth + 1) != 0) {
+                    fprintf(stderr, "paxel: cannot install dependency %s\n", dep);
+                    rc = -1;
+                }
+            }
+        }
+        if (rc != 0)
+            break;
+    }
+    fclose(f);
+    return rc;
+}
+
+static int install_one(const struct config *c, const char *spec, int depth)
 {
     char name[128], want[128];
     int has_want;
@@ -268,6 +327,12 @@ static int cmd_install(const struct config *c, const char *spec)
     char *tar[] = {"tar", "-xf", archive, "--no-same-owner", "-C", stage, NULL};
     if (run_cmd(NULL, tar, NULL) < 0) {
         fprintf(stderr, "paxel: extracting '%s' failed\n", e.file);
+        rm_tree(stage);
+        return 1;
+    }
+
+    /* 4b. dependencies first, so they are installed before this package */
+    if (install_depends(c, stage, index, depth) < 0) {
         rm_tree(stage);
         return 1;
     }
@@ -459,7 +524,7 @@ int main(int argc, char **argv)
         return 1;
 
     if (!strcmp(cmd, "install") && argc == 3)
-        return cmd_install(&c, argv[2]);
+        return install_one(&c, argv[2], 0);
     if (!strcmp(cmd, "remove") && argc == 3)
         return cmd_remove(&c, argv[2]);
     if (!strcmp(cmd, "list") && argc == 2)
