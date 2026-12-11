@@ -1,4 +1,10 @@
+.\" Colours show on a terminal (man on a tty). Headings are cyan, commands
+.\" green, options yellow, config keys blue, environment variables magenta.
 .TH PAXEL 1 "" "paxel 0.1.0" "User Commands"
+.rn SH SH-orig
+.de SH
+.SH-orig "\m[cyan]\\$*\m[]"
+..
 .SH NAME
 paxel \- a small package manager
 .SH SYNOPSIS
@@ -14,7 +20,7 @@ using recipes kept in
 Every external program is started with fork, exec and wait.
 .SH COMMANDS
 .TP
-.BI "install " "[repo/]name[@version]"
+.BI "\m[green]install\m[] " "[repo/]name[@version]"
 Download, verify and install a package. The package's
 .B depends
 are installed first. If the same version is already installed, nothing is done
@@ -22,15 +28,15 @@ unless
 .B \-\-force
 is given.
 .TP
-.BI "uninstall " name
+.BI "\m[green]uninstall\m[] " name
 Remove an installed package and the files it installed.
 .TP
-.BR "update " [ name ]
+.BR "\m[green]update\m[] " [ name ]
 List the packages that have a newer version, ask, then install them. Without
 .IR name ,
 every installed package is checked.
 .TP
-.BR "sync " [ \-\-offline ]
+.BR "\m[green]sync\m[] " [ \-\-offline ]
 Save the repository indexes so that
 .B install
 and
@@ -39,10 +45,10 @@ work without the mirror. With
 .BR \-\-offline ,
 also download every package archive.
 .TP
-.B list
+.B "\m[green]list\m[]"
 List installed packages with their versions.
 .TP
-.BI "build " "[repo/]name"
+.BI "\m[green]build\m[] " "[repo/]name"
 Build a package from its recipe in
 .IR pkgs/ ,
 add the archive to the repository and update its
@@ -55,32 +61,32 @@ is given. The recipe's
 .B install
 script, if any, is stored in the archive.
 .TP
-.B "build \-\-all"
+.B "\m[green]build\m[] \-\-all"
 Build every package in
 .I pkgs/
 that is not already in its repository. The run continues past failures and
 exits with status 1 if any build failed.
 .TP
-.BI "search " [text]
+.BI "\m[green]search\m[] " [text]
 List repository packages whose name contains
 .IR text .
 Installed packages are shown in a different colour.
 .TP
-.B help
+.B "\m[green]help\m[]"
 Show a short usage message.
 .SH OPTIONS
 .TP
-.BR \-v ", " \-\-verbose
+.BR "\m[yellow]\-v\m[]" ", " "\m[yellow]\-\-verbose\m[]"
 Show the full output of build steps.
 .TP
-.BR \-f ", " \-\-force
+.BR "\m[yellow]\-f\m[]" ", " "\m[yellow]\-\-force\m[]"
 Reinstall a package even when that version is installed.
 .TP
-.BR \-y ", " \-\-yes
+.BR "\m[yellow]\-y\m[]" ", " "\m[yellow]\-\-yes\m[]"
 Answer yes to questions, such as the one asked by
 .BR update .
 .TP
-.B \-\-keep\-makedepends
+.B "\m[yellow]\-\-keep\-makedepends\m[]"
 For
 .BR build :
 leave the makedepends that were installed for the build in place.
@@ -93,20 +99,20 @@ The configuration file is
 .IR ~/.config/paxel/paxel.conf ).
 It uses INI-style sections.
 .TP
-.B [core]
+.B "\m[blue][core]\m[]"
 .TP
-.BI "mirror = " path-or-url
+.BI "\m[blue]mirror\m[] = " path-or-url
 The repository directory, or an
 .B http(s)://
 URL. It must be a local directory for
 .BR build .
 .TP
-.BI "no_color = " true
+.BI "\m[blue]no_color\m[] = " true
 Turn colour off.
 .TP
-.B [repos]
+.B "\m[blue][repos]\m[]"
 .TP
-.BI "enabled = " "name ..."
+.BI "\m[blue]enabled\m[] = " "name ..."
 The repositories used by
 .BR install ,
 .BR search ,
@@ -118,7 +124,7 @@ listed in
 .B REPOS
 is used.
 .TP
-.BI "source = " "name = location"
+.BI "\m[blue]source\m[] = " "name = location"
 A repository with its own directory or URL. Its
 .B INDEX
 and archives sit directly in
@@ -132,31 +138,31 @@ source can be built without a
 .B mirror
 setting.
 .PP
-.B PAXEL_MIRROR
+.B "\m[magenta]PAXEL_MIRROR\m[]"
 overrides
 .B mirror
 when it is set.
 .SH ENVIRONMENT
 .TP
-.B PAXEL_MIRROR
+.B "\m[magenta]PAXEL_MIRROR\m[]"
 Repository directory or URL. Overrides
 .B mirror
 in the configuration file.
 .TP
-.B PAXEL_PREFIX
+.B "\m[magenta]PAXEL_PREFIX\m[]"
 Where package files are installed. Default:
 .IR ~/.local .
 Install scripts run only when this is
 .IR / .
 .TP
-.B PAXEL_ROOT
+.B "\m[magenta]PAXEL_ROOT\m[]"
 State directory. Default:
 .IR ~/.paxel .
 .TP
-.B NO_COLOR
+.B "\m[magenta]NO_COLOR\m[]"
 Turn colour off when set.
 .TP
-.B XDG_CONFIG_HOME
+.B "\m[magenta]XDG_CONFIG_HOME\m[]"
 Base directory for the configuration file. Default:
 .IR ~/.config .
 .SH FILES
