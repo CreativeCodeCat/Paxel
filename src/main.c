@@ -23,6 +23,7 @@
     "  sync [--offline]          save the indexes; --offline also downloads every package\n" \
     "  list                      list installed packages\n"                 \
     "  build   [repo/]<name>     build a package from upstream source into PAXEL_MIRROR\n" \
+    "  build   --all             build every package in pkgs/ that is not built yet\n" \
     "  search  [text]            list repository packages whose name contains text\n" \
     "  help                      show this message\n"                       \
     "\n"                                                                  \
@@ -1318,6 +1319,8 @@ int main(int argc, char **argv)
         return cmd_uninstall(&c, argv[2]);
     if (!strcmp(cmd, "list") && argc == 2)
         return cmd_list(&c);
+    if (!strcmp(cmd, "build") && argc == 3 && !strcmp(argv[2], "--all"))
+        return cmd_build_all(&c);
     if (!strcmp(cmd, "build") && argc == 3)
         return cmd_build(&c, argv[2]);
     if (!strcmp(cmd, "search") && (argc == 2 || argc == 3))

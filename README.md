@@ -25,6 +25,7 @@ paxel update [name]                     list upgrades, ask, then install them
 paxel sync                              save the repository indexes for offline use
 paxel list                              list installed packages
 paxel build [repo/]<name>               build a package from pkgs/ into the repository
+paxel build --all                       build every pkgs/ package not already built
 paxel search [text]                     list repository packages whose name contains text
 paxel help                              show usage
 ```
@@ -67,8 +68,10 @@ source = mylocal = /home/wayne/my-repo
 
 `mirror` is a directory, or an `http(s)://` URL. `install` and `search` need it
 to be readable; `build` needs a local directory. `mirror` can be left out when
-`[repos]` has `source` lines: then only those sources are used, and `build` is
-not available until `mirror` is set again.
+`[repos]` has `source` lines: then only those sources are used. `build` writes
+into a `source` that has the same name as the package's repo, so a local source
+works without `mirror`. Packages for a repo with neither a local source nor
+`mirror` cannot be built.
 
 `no_color = true` turns colour off, the same as setting `NO_COLOR`.
 

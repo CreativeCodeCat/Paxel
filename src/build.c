@@ -469,6 +469,44 @@ static int run_block(const char *label, const char *body, const struct config *c
     return ui_run(label, src, argv, envs, log_path, NULL, -1) < 0 ? -1 : 0;
 }
 
+/* Finds the directory that build writes repo's archives and INDEX into. A source
+ * named repo uses its own location (INDEX sits directly in it); otherwise the
+ * mirror's <repo> folder is used. Sets *is_source when a source was used. */
+static int build_dest(const struct config *c, const char *repo, char *out, int *is_source)
+{
+    for (int i = 0; i < c->nsources; i++) {
+        if (strcmp(c->sources[i].name, repo) != 0)
+            continue;
+        if (repo_is_url(c->sources[i].location)) {
+            fprintf(stderr, "paxel: source %s is a URL: build writes into it, so it must be a local directory\n",
+                    repo);
+            return -1;
+        }
+        if (snprintf(out, PATH_MAX_LEN, "%s", c->sources[i].location) >= PATH_MAX_LEN) {
+            fputs("paxel: path too long\n", stderr);
+            return -1;
+        }
+        *is_source = 1;
+        return 0;
+    }
+    *is_source = 0;
+    if (!c->repo[0]) {
+        fprintf(stderr, "paxel: build needs a local repository: set 'mirror = ...' in [core], "
+                "or 'source = %s = <directory>' in [repos]\n", repo);
+        return -1;
+    }
+    if (repo_is_url(c->repo)) {
+        fputs("paxel: build writes into the repository, so PAXEL_MIRROR must be a local directory\n",
+              stderr);
+        return -1;
+    }
+    if (path_join(out, c->repo, repo) < 0) {
+        fputs("paxel: path too long\n", stderr);
+        return -1;
+    }
+    return 0;
+}
+
 /* Makes sure the REPOS file at the repository root lists repo. */
 static int repos_add(const struct config *c, const char *repo)
 {
@@ -502,7 +540,8 @@ static int repos_add(const struct config *c, const char *repo)
     return 0;
 }
 
-static int build_package(const struct config *c, const char *name, const char *repo, struct recipe *r)
+static int build_package(const struct config *c, const char *name, const char *repo,
+                         const char *repo_dir, int is_source, struct recipe *r)
 {
     char pkg_file[256], base_name[256];
     if (snprintf(pkg_file, sizeof pkg_file, "%s-%s.pkg.list.tar.zst", name, r->version) >= (int)sizeof pkg_file ||
@@ -511,7 +550,7 @@ static int build_package(const struct config *c, const char *name, const char *r
 
     char build_root[PATH_MAX_LEN], base[PATH_MAX_LEN], src[PATH_MAX_LEN];
     char dest[PATH_MAX_LEN], files[PATH_MAX_LEN], hashfile[PATH_MAX_LEN];
-    char pkg_path[PATH_MAX_LEN], index[PATH_MAX_LEN], abs_files[PATH_MAX_LEN], repo_dir[PATH_MAX_LEN];
+    char pkg_path[PATH_MAX_LEN], index[PATH_MAX_LEN], abs_files[PATH_MAX_LEN];
 
     JOIN(build_root, c->root, "build");
     JOIN(base, build_root, base_name);
@@ -519,7 +558,6 @@ static int build_package(const struct config *c, const char *name, const char *r
     JOIN(dest, base, "dest");
     JOIN(files, dest, "files");
     JOIN(hashfile, base, "sha256");
-    JOIN(repo_dir, c->repo, repo);
     JOIN(pkg_path, repo_dir, pkg_file);
     JOIN(index, repo_dir, "INDEX");
 
@@ -674,7 +712,7 @@ static int build_package(const struct config *c, const char *name, const char *r
         fputs("paxel: could not compute checksum\n", stderr);
         return 1;
     }
-    if (repos_add(c, repo) < 0)
+    if (!is_source && repos_add(c, repo) < 0)
         return 1;
     if (update_index(index, name, r->version, sha, pkg_file, r->desc) < 0) {
         fputs("paxel: could not update INDEX\n", stderr);
@@ -774,10 +812,6 @@ static int find_pkgfile(const char *spec, char *out, char *repo_out)
 
 int cmd_build(const struct config *c, const char *spec)
 {
-    if (!c->repo[0]) {
-        fputs("paxel: build needs a local repository: set 'mirror = ...' in [core]\n", stderr);
-        return 1;
-    }
     char pkgfile[PATH_MAX_LEN], repo[256];
     if (find_pkgfile(spec, pkgfile, repo) < 0)
         return 1;
@@ -785,19 +819,18 @@ int cmd_build(const struct config *c, const char *spec)
     const char *slash = strrchr(spec, '/');
     const char *name = slash ? slash + 1 : spec;
 
-    if (repo_is_url(c->repo)) {
-        fputs("paxel: build writes into the repository, so PAXEL_MIRROR must be a local directory\n",
-              stderr);
+    char out_dir[PATH_MAX_LEN];
+    int is_source = 0;
+    if (build_dest(c, repo, out_dir, &is_source) < 0)
         return 1;
-    }
     if (!path_under_home(c->root) && !path_writable(c->root)) {
         fprintf(stderr, "paxel: PAXEL_ROOT %s is outside your home directory and cannot be "
                 "written to: sudo is needed to build there\n", c->root);
         return 1;
     }
-    if (!path_under_home(c->repo) && !path_writable(c->repo)) {
-        fprintf(stderr, "paxel: PAXEL_MIRROR %s is outside your home directory and cannot be "
-                "written to: sudo is needed to build there\n", c->repo);
+    if (!path_under_home(out_dir) && !path_writable(out_dir)) {
+        fprintf(stderr, "paxel: %s is outside your home directory and cannot be "
+                "written to: sudo is needed to build there\n", out_dir);
         return 1;
     }
 
@@ -820,7 +853,7 @@ int cmd_build(const struct config *c, const char *spec)
                 made_here[i] = 1;
         }
         if (rc == 0)
-            rc = build_package(c, name, repo, r);
+            rc = build_package(c, name, repo, out_dir, is_source, r);
 
         /* runs whether or not the build worked; last installed, first removed */
         if (!paxel_keep_makedepends) {
@@ -837,4 +870,84 @@ int cmd_build(const struct config *c, const char *spec)
     }
     free_recipe(r);
     return rc;
+}
+
+/* 1 when the repository's INDEX lists this version of name and its archive
+ * exists, 0 when it does not, -1 when the recipe cannot be read. */
+static int already_built(const struct config *c, const char *repo, const char *name,
+                         const char *pkgfile)
+{
+    struct recipe *r = calloc(1, sizeof *r);
+    if (!r)
+        return -1;
+    if (load_recipe(pkgfile, name, r) != 0) {
+        free_recipe(r);
+        return -1;
+    }
+    int state = 0;
+    char repo_dir[PATH_MAX_LEN], index[PATH_MAX_LEN];
+    int is_source;
+    if (build_dest(c, repo, repo_dir, &is_source) == 0 && path_join(index, repo_dir, "INDEX") == 0 &&
+        file_exists(index)) {
+        struct entry e;
+        char archive[PATH_MAX_LEN];
+        if (repo_lookup(index, name, r->version, &e) == 0 &&
+            path_join(archive, repo_dir, e.file) == 0 && file_exists(archive))
+            state = 1;
+    }
+    free_recipe(r);
+    return state;
+}
+
+int cmd_build_all(const struct config *c)
+{
+    DIR *top = opendir("pkgs");
+    if (!top) {
+        fprintf(stderr, "paxel: cannot read pkgs: %s\n", strerror(errno));
+        return 1;
+    }
+    int built = 0, skipped = 0, failed = 0;
+    struct dirent *rde;
+    while ((rde = readdir(top)) != NULL) {
+        if (rde->d_name[0] == '.' || !valid_name(rde->d_name))
+            continue;
+        char repo_dir[PATH_MAX_LEN], out_dir[PATH_MAX_LEN];
+        if (path_join(repo_dir, "pkgs", rde->d_name) < 0)
+            continue;
+        int is_source;
+        if (build_dest(c, rde->d_name, out_dir, &is_source) < 0) {
+            failed++;
+            continue;
+        }
+        DIR *rd = opendir(repo_dir);
+        if (!rd)
+            continue;
+        struct dirent *nde;
+        while ((nde = readdir(rd)) != NULL) {
+            if (nde->d_name[0] == '.' || !valid_name(nde->d_name))
+                continue;
+            char pkgfile[PATH_MAX_LEN], spec[256];
+            if (pkgfile_in(rde->d_name, nde->d_name, pkgfile) < 0 || !file_exists(pkgfile))
+                continue;
+            if (snprintf(spec, sizeof spec, "%s/%s", rde->d_name, nde->d_name) >= (int)sizeof spec)
+                continue;
+            int state = already_built(c, rde->d_name, nde->d_name, pkgfile);
+            if (state < 0) {
+                fprintf(stderr, "paxel: cannot read the recipe for %s\n", spec);
+                failed++;
+            } else if (state == 1) {
+                printf("%s\xe2\x9c\x93%s %s already built\n", col_green, col_reset, spec);   /* ✓ */
+                skipped++;
+            } else if (cmd_build(c, spec) == 0) {
+                built++;
+            } else {
+                fprintf(stderr, "paxel: build of %s failed\n", spec);
+                failed++;
+            }
+        }
+        closedir(rd);
+    }
+    closedir(top);
+    printf("%s==>%s %d built, %d already built, %d failed\n", col_blue, col_reset, built, skipped, failed);
+    return failed ? 1 : 0;
 }
