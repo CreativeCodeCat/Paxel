@@ -32,7 +32,7 @@ dist:
 	    --exclude=./pkgs --exclude=./repo --exclude='*.o' --exclude=./paxel \
 	    --transform 's,^\.,paxel-$(VERSION),' .
 
-# Builds the paxel package into the repository (PAXEL_REPO, see README).
+# Builds the paxel package into the repository (PAXEL_MIRROR, see README).
 package: dist paxel
 	sha=$$(sha256sum pkgs/sprite/paxel/paxel-$(VERSION).tar.gz | cut -d' ' -f1); \
 	sed -i "s|^source = paxel-$(VERSION).tar.gz sha256=.*|source = paxel-$(VERSION).tar.gz sha256=$$sha|" pkgs/sprite/paxel/PKGFILE

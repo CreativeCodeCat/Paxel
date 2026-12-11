@@ -1,5 +1,5 @@
-#ifndef PAXEL_REPO_H
-#define PAXEL_REPO_H
+#ifndef PAXEL_MIRROR_H
+#define PAXEL_MIRROR_H
 
 #include "paxel.h"
 

@@ -22,7 +22,7 @@
     "  update  [name]            list upgrades and, after asking, install them\n" \
     "  sync [--offline]          save the indexes; --offline also downloads every package\n" \
     "  list                      list installed packages\n"                 \
-    "  build   [repo/]<name>     build a package from upstream source into PAXEL_REPO\n" \
+    "  build   [repo/]<name>     build a package from upstream source into PAXEL_MIRROR\n" \
     "  search  [text]            list repository packages whose name contains text\n" \
     "  help                      show this message\n"                       \
     "\n"                                                                  \
@@ -33,7 +33,7 @@
     "  --keep-makedepends  build: leave the makedepends it installed in place\n" \
     "\n"                                                                  \
     "environment:\n"                                                      \
-    "  PAXEL_REPO     repository directory or http(s):// URL (required, or set\n" \
+    "  PAXEL_MIRROR   repository directory or http(s):// URL (required, or set\n" \
     "                 'mirror = ...' in $XDG_CONFIG_HOME/paxel/paxel.conf)\n"    \
     "  PAXEL_PREFIX   install prefix (default: $HOME/.local)\n"            \
     "  PAXEL_ROOT     state directory (default: $HOME/.paxel)\n"
@@ -237,12 +237,12 @@ static int config_load(struct config *c, int *no_color)
     int file_has_repo = config_file_read(file_repo, sizeof file_repo, no_color, c);
     if (file_has_repo < 0)
         return -1;
-    /* PAXEL_REPO wins over the config file */
-    const char *repo = getenv("PAXEL_REPO");
+    /* PAXEL_MIRROR wins over the config file */
+    const char *repo = getenv("PAXEL_MIRROR");
     if (!repo || !*repo) {
         if (file_has_repo == 0) {
             if (c->nsources == 0) {
-                fputs("paxel: no repository set: set PAXEL_REPO, or 'mirror = ...' or a "
+                fputs("paxel: no repository set: set PAXEL_MIRROR, or 'mirror = ...' or a "
                       "'source = ...' in $XDG_CONFIG_HOME/paxel/paxel.conf\n", stderr);
                 return -1;
             }
@@ -253,7 +253,7 @@ static int config_load(struct config *c, int *no_color)
         }
     }
     if (snprintf(c->repo, sizeof c->repo, "%s", repo) >= (int)sizeof c->repo) {
-        fputs("paxel: PAXEL_REPO is too long\n", stderr);
+        fputs("paxel: PAXEL_MIRROR is too long\n", stderr);
         return -1;
     }
     if (load_dir(c->prefix, getenv("PAXEL_PREFIX"), ".local") < 0)

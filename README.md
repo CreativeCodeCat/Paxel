@@ -50,7 +50,7 @@ Output is coloured when stdout is a terminal. Set `NO_COLOR` to turn colour off.
 
 The repository location is needed. It is read from, in order:
 
-1. the `PAXEL_REPO` environment variable, and
+1. the `PAXEL_MIRROR` environment variable, and
 2. `mirror = ...` in `$XDG_CONFIG_HOME/paxel/paxel.conf`
    (default `~/.config/paxel/paxel.conf`).
 

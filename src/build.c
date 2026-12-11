@@ -786,7 +786,7 @@ int cmd_build(const struct config *c, const char *spec)
     const char *name = slash ? slash + 1 : spec;
 
     if (repo_is_url(c->repo)) {
-        fputs("paxel: build writes into the repository, so PAXEL_REPO must be a local directory\n",
+        fputs("paxel: build writes into the repository, so PAXEL_MIRROR must be a local directory\n",
               stderr);
         return 1;
     }
@@ -796,7 +796,7 @@ int cmd_build(const struct config *c, const char *spec)
         return 1;
     }
     if (!path_under_home(c->repo) && !path_writable(c->repo)) {
-        fprintf(stderr, "paxel: PAXEL_REPO %s is outside your home directory and cannot be "
+        fprintf(stderr, "paxel: PAXEL_MIRROR %s is outside your home directory and cannot be "
                 "written to: sudo is needed to build there\n", c->repo);
         return 1;
     }
