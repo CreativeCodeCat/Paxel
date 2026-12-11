@@ -1,0 +1,12 @@
+[hello]
+version = 2.12.1
+source = https://ftpmirror.gnu.org/hello/hello-2.12.1.tar.gz
+
+build {
+  ./configure --prefix=/
+  make
+}
+
+package {
+  make install DESTDIR="$PAXEL_STAGE"
+}

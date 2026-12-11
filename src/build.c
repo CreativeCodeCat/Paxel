@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -10,7 +11,7 @@
 
 #include "paxel.h"
 
-#define PKGFILE_NAME "PKGFILE"
+#define PKGFILE_NAME "PKGFILE"  /* read from pkgs/<repo>/<name>/PKGFILE */
 #define MAX_SOURCES 32
 #define MAX_LINE 4096
 
@@ -33,7 +34,7 @@
  *   }
  *
  * A source is a URL (http or https), or a path relative to the directory
- * PKGFILE is read from. Local files are copied to the sources directory.
+ * PKGFILE is in (pkgs/<repo>/<name>/). Local files are copied to the sources directory.
  * Sources ending in .tar* are unpacked into the build directory with the
  * top-level directory stripped; other files are copied there as they are.
  * Blocks are run with `sh -e -c`, in the build directory, with these set:
@@ -135,6 +136,25 @@ static int parse_source(const char *pkgfile, int lineno, const char *val, struct
     }
 
     s->is_local = !repo_is_url(s->url);
+    if (s->is_local && s->url[0] != '/') {
+        /* a relative local path is relative to the directory of PKGFILE */
+        char dir[PATH_MAX_LEN], joined[PATH_MAX_LEN];
+        const char *slash = strrchr(pkgfile, '/');
+        if (slash) {
+            size_t len = (size_t)(slash - pkgfile);
+            if (len >= sizeof dir)
+                len = sizeof dir - 1;
+            memcpy(dir, pkgfile, len);
+            dir[len] = '\0';
+        } else {
+            snprintf(dir, sizeof dir, "%s", ".");
+        }
+        if (path_join(joined, dir, s->url) < 0) {
+            fprintf(stderr, "paxel: %s:%d: path too long\n", pkgfile, lineno);
+            return -1;
+        }
+        snprintf(s->url, sizeof s->url, "%s", joined);
+    }
 
     const char *file = url_basename(s->url);
     if (!valid_name(file)) {
@@ -538,12 +558,97 @@ static int build_package(const struct config *c, const char *name, struct recipe
     return 0;
 }
 
-int cmd_build(const struct config *c, const char *name)
+/* pkgs/<repo>/<name>/PKGFILE, relative to the current directory */
+static int pkgfile_in(const char *repo, const char *name, char *out)
 {
-    if (!valid_name(name)) {
-        fprintf(stderr, "paxel: bad package name '%s'\n", name);
-        return 1;
+    char dir[PATH_MAX_LEN], pkgdir[PATH_MAX_LEN];
+    if (path_join(dir, "pkgs", repo) < 0 || path_join(pkgdir, dir, name) < 0 ||
+        path_join(out, pkgdir, PKGFILE_NAME) < 0) {
+        fputs("paxel: path too long\n", stderr);
+        return -1;
     }
+    return 0;
+}
+
+/* Finds the PKGFILE for spec. "repo/name" names it directly; a bare "name" is
+ * searched for in every repo under pkgs/ and must be in exactly one of them. */
+static int find_pkgfile(const char *spec, char *out)
+{
+    const char *slash = strchr(spec, '/');
+    if (slash) {
+        char repo[128], name[128];
+        size_t rl = (size_t)(slash - spec);
+        if (rl == 0 || rl >= sizeof repo || strlen(slash + 1) >= sizeof name) {
+            fprintf(stderr, "paxel: bad package name '%s'\n", spec);
+            return -1;
+        }
+        memcpy(repo, spec, rl);
+        repo[rl] = '\0';
+        snprintf(name, sizeof name, "%s", slash + 1);
+        if (!valid_name(repo) || !valid_name(name)) {
+            fprintf(stderr, "paxel: bad package name '%s'\n", spec);
+            return -1;
+        }
+        if (pkgfile_in(repo, name, out) < 0)
+            return -1;
+        if (!file_exists(out)) {
+            fprintf(stderr, "paxel: no package %s in pkgs/%s\n", name, repo);
+            return -1;
+        }
+        return 0;
+    }
+
+    if (!valid_name(spec)) {
+        fprintf(stderr, "paxel: bad package name '%s'\n", spec);
+        return -1;
+    }
+    DIR *d = opendir("pkgs");
+    if (!d) {
+        fprintf(stderr, "paxel: cannot read pkgs: %s\n", strerror(errno));
+        return -1;
+    }
+    char found_repo[256] = "", other[256] = "";
+    int matches = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        char candidate[PATH_MAX_LEN];
+        if (de->d_name[0] == '.' || !valid_name(de->d_name))
+            continue;
+        if (pkgfile_in(de->d_name, spec, candidate) < 0)
+            break;
+        if (!file_exists(candidate))
+            continue;
+        if (matches == 0) {
+            snprintf(found_repo, sizeof found_repo, "%s", de->d_name);
+            snprintf(out, PATH_MAX_LEN, "%s", candidate);
+        } else if (matches == 1) {
+            snprintf(other, sizeof other, "%s", de->d_name);
+        }
+        matches++;
+    }
+    closedir(d);
+
+    if (matches == 0) {
+        fprintf(stderr, "paxel: no package %s under pkgs/\n", spec);
+        return -1;
+    }
+    if (matches > 1) {
+        fprintf(stderr, "paxel: %s is in more than one repo (%s, %s); use repo/%s\n",
+                spec, found_repo, other, spec);
+        return -1;
+    }
+    return 0;
+}
+
+int cmd_build(const struct config *c, const char *spec)
+{
+    char pkgfile[PATH_MAX_LEN];
+    if (find_pkgfile(spec, pkgfile) < 0)
+        return 1;
+    /* the package name is the part after any "repo/" */
+    const char *slash = strrchr(spec, '/');
+    const char *name = slash ? slash + 1 : spec;
+
     if (repo_is_url(c->repo)) {
         fputs("paxel: build writes into the repository, so PAXEL_REPO must be a local directory\n",
               stderr);
@@ -556,7 +661,7 @@ int cmd_build(const struct config *c, const char *name)
         return 1;
     }
     int rc = 1;
-    if (load_recipe(PKGFILE_NAME, name, r) == 0)
+    if (load_recipe(pkgfile, name, r) == 0)
         rc = build_package(c, name, r);
     free_recipe(r);
     return rc;

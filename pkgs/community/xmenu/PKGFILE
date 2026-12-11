@@ -1,0 +1,14 @@
+# xmenu, from the PKGBUILD (2021.12.01). Build deps must already be installed:
+# libxft, libxinerama, imlib2.
+
+[xmenu]
+version = 2021.12.01
+source = https://github.com/HeCodes2Much/xmenu/archive/2021.12.01.tar.gz sha256=e2ac5e1f75b7efa5deebd5d676b156167164466cbba4908c768e67611a26131a
+
+build {
+  make
+}
+
+package {
+  make DESTDIR="$PAXEL_STAGE" PREFIX=/ MANPREFIX=/share/man install
+}

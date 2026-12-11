@@ -16,7 +16,7 @@
     "  install <name>[@version]  download, verify and install a package\n" \
     "  remove  <name>            remove an installed package\n"             \
     "  list                      list installed packages\n"                 \
-    "  build   <name>            build a package from upstream source into PAXEL_REPO\n" \
+    "  build   [repo/]<name>     build a package from upstream source into PAXEL_REPO\n" \
     "  search  [text]            list repository packages whose name contains text\n" \
     "  help                      show this message\n"                       \
     "\n"                                                                  \
