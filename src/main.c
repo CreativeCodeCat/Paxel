@@ -631,11 +631,11 @@ int install_dependency(const struct config *c, const char *dep, const char *kind
                 MAX_INSTALL_DEPTH, dep);
         return -1;
     }
-    printf("%s==>%s %s %s\n", col_blue, col_reset, kind, dep);
     if (install_one(c, dep, depth + 1) != 0) {
         fprintf(stderr, "paxel: cannot install %s %s\n", kind, dep);
         return -1;
     }
+    printf("%s\xe2\x9c\x93%s %s %s\n", col_green, col_reset, kind, dep);   /* ✓ */
     return 1;
 }
 

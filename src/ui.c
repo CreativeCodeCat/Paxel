@@ -183,12 +183,6 @@ int ui_run(const char *label, const char *cwd, char *const argv[], const char *c
     if (paxel_verbose && !watch_file)
         log_path = NULL;
 
-    if (!live)
-    {
-        printf("%s==>%s %s\n", col_blue, col_reset, label);
-        fflush(stdout);
-    }
-
     pid_t pid = start_cmd(cwd, argv, envs, NULL, log_path);
     if (pid < 0)
     {
@@ -211,17 +205,16 @@ int ui_run(const char *label, const char *cwd, char *const argv[], const char *c
     if (live)
         printf("\r\033[2K");
 
+    /* every step ends with a tick or a cross, whether or not the output is a terminal */
     if (ok)
     {
-        if (live)
-            printf("%s\xe2\x9c\x93%s %s  %s(%.1fs)%s\n", col_green, col_reset, label,
-                   col_dim, now_seconds() - t0, col_reset); /* ✓ */
+        printf("%s\xe2\x9c\x93%s %s  %s(%.1fs)%s\n", col_green, col_reset, label,
+               col_dim, now_seconds() - t0, col_reset); /* ✓ */
         fflush(stdout);
         return 0;
     }
 
-    if (live)
-        printf("%s\xe2\x9c\x97%s %s\n", col_red, col_reset, label); /* ✗ */
+    printf("%s\xe2\x9c\x97%s %s\n", col_red, col_reset, label); /* ✗ */
     fflush(stdout);
     if (log_path)
     {
