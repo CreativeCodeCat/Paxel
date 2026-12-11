@@ -9,11 +9,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "paxel.h"
+#include "build.h"
+#include "fs.h"
+#include "proc.h"
+#include "repo.h"
+#include "ui.h"
 
 #define USAGE                                                             \
     "usage: paxel <command> [args]\n"                                     \
-    "  install <name>[@version]  download, verify and install a package\n" \
+    "  install [repo/]<name>[@version]  download, verify and install a package\n" \
     "  remove  <name>            remove an installed package\n"             \
     "  list                      list installed packages\n"                 \
     "  build   [repo/]<name>     build a package from upstream source into PAXEL_REPO\n" \
@@ -24,7 +28,8 @@
     "  -v, --verbose  show the full output of build steps\n"              \
     "\n"                                                                  \
     "environment:\n"                                                      \
-    "  PAXEL_REPO     repository directory or http(s):// URL (required)\n" \
+    "  PAXEL_REPO     repository directory or http(s):// URL (required, or set\n" \
+    "                 'repo = ...' in $XDG_CONFIG_HOME/paxel/paxel.conf)\n"    \
     "  PAXEL_PREFIX   install prefix (default: $HOME/.local)\n"            \
     "  PAXEL_ROOT     state directory (default: $HOME/.paxel)\n"
 
@@ -58,12 +63,95 @@ static int load_dir(char *dst, const char *env, const char *home_suffix)
     return 0;
 }
 
+static char *cfg_trim(char *s)
+{
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+        s++;
+    size_t n = strlen(s);
+    while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r' || s[n - 1] == '\n'))
+        s[--n] = '\0';
+    return s;
+}
+
+/* Reads "repo = <directory or URL>" from $XDG_CONFIG_HOME/paxel/paxel.conf
+ * (default ~/.config/paxel/paxel.conf). Lines are "key = value"; '#' starts a
+ * comment. Returns 1 when repo is set, 0 when there is no file or no repo
+ * line, -1 on error. */
+static int config_file_repo(char *out, size_t n)
+{
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    const char *home = getenv("HOME");
+    char base[PATH_MAX_LEN], dir[PATH_MAX_LEN], path[PATH_MAX_LEN];
+    if (xdg && *xdg)
+        snprintf(base, sizeof base, "%s", xdg);
+    else if (home && *home)
+        snprintf(base, sizeof base, "%s/.config", home);
+    else
+        return 0;
+    if (path_join(dir, base, "paxel") < 0 || path_join(path, dir, "paxel.conf") < 0) {
+        fputs("paxel: path too long\n", stderr);
+        return -1;
+    }
+
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        if (errno == ENOENT)
+            return 0;
+        fprintf(stderr, "paxel: cannot read %s: %s\n", path, strerror(errno));
+        return -1;
+    }
+    char line[PATH_MAX_LEN];
+    int lineno = 0, found = 0, rc = 0;
+    while (rc == 0 && fgets(line, sizeof line, f)) {
+        lineno++;
+        if (!strchr(line, '\n') && !feof(f)) {
+            fprintf(stderr, "paxel: %s:%d: line too long\n", path, lineno);
+            rc = -1;
+            break;
+        }
+        char *s = cfg_trim(line);
+        if (*s == '\0' || *s == '#')
+            continue;
+        char *eq = strchr(s, '=');
+        if (!eq) {
+            fprintf(stderr, "paxel: %s:%d: expected 'key = value'\n", path, lineno);
+            rc = -1;
+            break;
+        }
+        *eq = '\0';
+        char *key = cfg_trim(s), *val = cfg_trim(eq + 1);
+        if (!strcmp(key, "repo")) {
+            if (!*val || strlen(val) >= n) {
+                fprintf(stderr, "paxel: %s:%d: bad repo value\n", path, lineno);
+                rc = -1;
+            } else {
+                snprintf(out, n, "%s", val);
+                found = 1;
+            }
+        } else {
+            fprintf(stderr, "paxel: %s:%d: unknown key '%s'\n", path, lineno, key);
+            rc = -1;
+        }
+    }
+    fclose(f);
+    return rc < 0 ? -1 : found;
+}
+
 static int config_load(struct config *c)
 {
+    /* PAXEL_REPO wins over the config file */
+    char file_repo[PATH_MAX_LEN];
     const char *repo = getenv("PAXEL_REPO");
     if (!repo || !*repo) {
-        fputs("paxel: PAXEL_REPO is not set\n", stderr);
-        return -1;
+        int r = config_file_repo(file_repo, sizeof file_repo);
+        if (r < 0)
+            return -1;
+        if (r == 0) {
+            fputs("paxel: no repository set: set PAXEL_REPO, or 'repo = ...' in "
+                  "$XDG_CONFIG_HOME/paxel/paxel.conf\n", stderr);
+            return -1;
+        }
+        repo = file_repo;
     }
     if (snprintf(c->repo, sizeof c->repo, "%s", repo) >= (int)sizeof c->repo) {
         fputs("paxel: PAXEL_REPO is too long\n", stderr);
@@ -200,10 +288,70 @@ static int split_spec(const char *spec, char *name, size_t nsz, char *want, size
 
 static int install_one(const struct config *c, const char *spec, int depth);
 
+/* Fetches <repo>/INDEX into <cache>/<repo>/INDEX and returns that path. */
+static int fetch_repo_index(const struct config *c, const char *repo, char *index_out)
+{
+    char repo_cache[PATH_MAX_LEN], rel[PATH_MAX_LEN];
+    if (path_join(repo_cache, c->cache, repo) < 0 || path_join(rel, repo, "INDEX") < 0 ||
+        path_join(index_out, repo_cache, "INDEX") < 0) {
+        fputs("paxel: path too long\n", stderr);
+        return -1;
+    }
+    if (mkdir_p(repo_cache, 0755) < 0 || repo_fetch(c, rel, index_out) < 0) {
+        fprintf(stderr, "paxel: cannot fetch index of repository '%s' from '%s'\n", repo, c->repo);
+        return -1;
+    }
+    return 0;
+}
+
+/* Finds name (at version want, if not empty) in the repositories. repo_only,
+ * when set, restricts the search to that repository. Returns 0 found (e and
+ * repo_out set), 1 not found, -1 error. Found in more than one repository is
+ * an error. */
+static int find_in_repos(const struct config *c, const char *repo_only, const char *name,
+                         const char *want, struct entry *e, char *repo_out)
+{
+    char list_path[PATH_MAX_LEN];
+    if (path_join(list_path, c->cache, "REPOS") < 0)
+        return -1;
+    if (repo_fetch(c, "REPOS", list_path) < 0) {
+        fprintf(stderr, "paxel: cannot fetch repository list from '%s'\n", c->repo);
+        return -1;
+    }
+    char names[MAX_REPOS][128];
+    int n = repos_read(list_path, names);
+    if (n < 0)
+        return -1;
+
+    int found = 0;
+    for (int i = 0; i < n; i++) {
+        if (repo_only && strcmp(repo_only, names[i]) != 0)
+            continue;
+        char index[PATH_MAX_LEN];
+        if (fetch_repo_index(c, names[i], index) < 0)
+            return -1;
+        struct entry t;
+        int r = repo_lookup(index, name, want, &t);
+        if (r < 0)
+            return -1;
+        if (r > 0)
+            continue;
+        if (found) {
+            fprintf(stderr, "paxel: %s is in more than one repository (%s, %s); use repo/%s\n",
+                    name, repo_out, names[i], name);
+            return -1;
+        }
+        *e = t;
+        snprintf(repo_out, 256, "%.127s", names[i]);
+        found = 1;
+    }
+    return found ? 0 : 1;
+}
+
 /* Installs the packages listed in the archive's depends file that the
  * repository has and that are not installed yet. Names the repository does
  * not have (system packages such as glibc) are left alone. */
-static int install_depends(const struct config *c, const char *stage, const char *index, int depth)
+static int install_depends(const struct config *c, const char *stage, int depth)
 {
     char depfile[PATH_MAX_LEN];
     if (path_join(depfile, stage, "depends") < 0)
@@ -232,7 +380,8 @@ static int install_depends(const struct config *c, const char *stage, const char
             continue;
 
         struct entry e;
-        int r = repo_lookup(index, dep, "", &e);
+        char dep_repo[256];
+        int r = find_in_repos(c, NULL, dep, "", &e, dep_repo);
         if (r < 0) {
             rc = -1;
         } else if (r == 0) {
@@ -257,19 +406,38 @@ static int install_depends(const struct config *c, const char *stage, const char
 
 static int install_one(const struct config *c, const char *spec, int depth)
 {
+    /* spec is [repo/]name[@version] */
+    char repo_only[256] = "", rest[PATH_MAX_LEN];
+    const char *slash = strchr(spec, '/');
+    if (slash) {
+        size_t rl = (size_t)(slash - spec);
+        if (rl == 0 || rl >= sizeof repo_only) {
+            fprintf(stderr, "paxel: bad package spec '%s'\n", spec);
+            return 1;
+        }
+        memcpy(repo_only, spec, rl);
+        repo_only[rl] = '\0';
+        if (!valid_name(repo_only)) {
+            fprintf(stderr, "paxel: bad repository name '%s'\n", repo_only);
+            return 1;
+        }
+        snprintf(rest, sizeof rest, "%s", slash + 1);
+    } else {
+        snprintf(rest, sizeof rest, "%s", spec);
+    }
+
     char name[128], want[128];
     int has_want;
-    if (split_spec(spec, name, sizeof name, want, sizeof want, &has_want) < 0) {
+    if (split_spec(rest, name, sizeof name, want, sizeof want, &has_want) < 0) {
         fprintf(stderr, "paxel: bad package spec '%s'\n", spec);
         return 1;
     }
     if (ensure_dirs(c) < 0)
         return 1;
 
-    char index[PATH_MAX_LEN], db_file[PATH_MAX_LEN], tmp_db[PATH_MAX_LEN];
+    char db_file[PATH_MAX_LEN], tmp_db[PATH_MAX_LEN];
     char archive[PATH_MAX_LEN], stage[PATH_MAX_LEN], files[PATH_MAX_LEN], build[PATH_MAX_LEN];
 
-    JOIN(index, c->cache, "INDEX");
     JOIN(db_file, c->db, name);
     JOIN(stage, c->staging, name);
     JOIN(files, stage, "files");
@@ -277,13 +445,10 @@ static int install_one(const struct config *c, const char *spec, int depth)
     if (snprintf(tmp_db, sizeof tmp_db, "%s/.%s.tmp", c->db, name) >= (int)sizeof tmp_db)
         return 1;
 
-    /* 1. index */
-    if (repo_fetch(c, "INDEX", index) < 0) {
-        fprintf(stderr, "paxel: cannot fetch repository index from '%s'\n", c->repo);
-        return 1;
-    }
+    /* 1. look the package up in the repository indexes */
     struct entry e;
-    int r = repo_lookup(index, name, want, &e);
+    char repo[256];
+    int r = find_in_repos(c, repo_only[0] ? repo_only : NULL, name, want, &e, repo);
     if (r < 0)
         return 1;
     if (r > 0) {
@@ -305,9 +470,16 @@ static int install_one(const struct config *c, const char *spec, int depth)
     }
 
     /* 3. fetch and verify the archive */
-    JOIN(archive, c->cache, e.file);
+    char repo_cache[PATH_MAX_LEN], rel[PATH_MAX_LEN];
+    JOIN(repo_cache, c->cache, repo);
+    JOIN(archive, repo_cache, e.file);
+    JOIN(rel, repo, e.file);
+    if (mkdir_p(repo_cache, 0755) < 0) {
+        fprintf(stderr, "paxel: cannot create %s: %s\n", repo_cache, strerror(errno));
+        return 1;
+    }
     printf("%s==>%s fetching %s %s\n", col_blue, col_reset, name, e.version);
-    if (repo_fetch(c, e.file, archive) < 0) {
+    if (repo_fetch(c, rel, archive) < 0) {
         fprintf(stderr, "paxel: download of '%s' failed\n", e.file);
         return 1;
     }
@@ -332,7 +504,7 @@ static int install_one(const struct config *c, const char *spec, int depth)
     }
 
     /* 4b. dependencies first, so they are installed before this package */
-    if (install_depends(c, stage, index, depth) < 0) {
+    if (install_depends(c, stage, depth) < 0) {
         rm_tree(stage);
         return 1;
     }
@@ -448,42 +620,53 @@ static int cmd_search(const struct config *c, const char *text)
     if (ensure_dirs(c) < 0)
         return 1;
 
-    char index[PATH_MAX_LEN];
-    JOIN(index, c->cache, "INDEX");
-    if (repo_fetch(c, "INDEX", index) < 0) {
-        fprintf(stderr, "paxel: cannot fetch repository index from '%s'\n", c->repo);
+    char list_path[PATH_MAX_LEN];
+    if (path_join(list_path, c->cache, "REPOS") < 0)
+        return 1;
+    if (repo_fetch(c, "REPOS", list_path) < 0) {
+        fprintf(stderr, "paxel: cannot fetch repository list from '%s'\n", c->repo);
         return 1;
     }
-
-    FILE *f = fopen(index, "r");
-    if (!f) {
-        fprintf(stderr, "paxel: %s: %s\n", index, strerror(errno));
+    char names[MAX_REPOS][128];
+    int nrepos = repos_read(list_path, names);
+    if (nrepos < 0)
         return 1;
-    }
 
     int found = 0;
-    char line[512];
-    while (fgets(line, sizeof line, f)) {
-        char name[128], version[128], sha[128], file[128];
-        if (line[0] == '#' || sscanf(line, "%127s %127s %127s %127s", name, version, sha, file) != 4)
-            continue;
-        if (!contains_ci(name, text))
-            continue;
-
-        /* show installed state for this name */
-        char db_file[PATH_MAX_LEN], installed[128], status[200] = "";
-        if (path_join(db_file, c->db, name) == 0 &&
-            db_read_version(db_file, installed, sizeof installed) == 0) {
-            if (strcmp(installed, version) == 0)
-                snprintf(status, sizeof status, "%sinstalled%s", col_green, col_reset);
-            else
-                snprintf(status, sizeof status, "%sinstalled: %s%s", col_yellow, installed, col_reset);
+    for (int i = 0; i < nrepos; i++) {
+        char index[PATH_MAX_LEN];
+        if (fetch_repo_index(c, names[i], index) < 0)
+            return 1;
+        FILE *f = fopen(index, "r");
+        if (!f) {
+            fprintf(stderr, "paxel: %s: %s\n", index, strerror(errno));
+            return 1;
         }
 
-        printf("%s%-20s%s %-12s %s\n", col_bold, name, col_reset, version, status);
-        found++;
+        char line[512];
+        while (fgets(line, sizeof line, f)) {
+            char name[128], version[128], sha[128], file[128];
+            if (line[0] == '#' || sscanf(line, "%127s %127s %127s %127s", name, version, sha, file) != 4)
+                continue;
+            if (!contains_ci(name, text))
+                continue;
+
+            /* show installed state for this name */
+            char db_file[PATH_MAX_LEN], installed[128], status[200] = "";
+            if (path_join(db_file, c->db, name) == 0 &&
+                db_read_version(db_file, installed, sizeof installed) == 0) {
+                if (strcmp(installed, version) == 0)
+                    snprintf(status, sizeof status, "%sinstalled%s", col_green, col_reset);
+                else
+                    snprintf(status, sizeof status, "%sinstalled: %s%s", col_yellow, installed, col_reset);
+            }
+
+            printf("%s%-20s%s %-12s %s%-10s%s %s\n", col_bold, name, col_reset, version,
+                   col_dim, names[i], col_reset, status);
+            found++;
+        }
+        fclose(f);
     }
-    fclose(f);
 
     if (!found)
         printf("%sno packages match '%s'%s\n", col_dim, text, col_reset);

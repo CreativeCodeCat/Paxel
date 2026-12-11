@@ -7,7 +7,10 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "paxel.h"
+#include "repo.h"
+#include "fs.h"
+#include "proc.h"
+#include "ui.h"
 
 int repo_is_url(const char *s)
 {
@@ -92,6 +95,36 @@ int repo_fetch(const struct config *c, const char *file, const char *dest)
 
     char *argv[] = {"cp", "-f", src, (char *)dest, NULL};
     return run_cmd(NULL, argv, NULL);
+}
+
+int repos_read(const char *path, char names[MAX_REPOS][128])
+{
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        fprintf(stderr, "paxel: %s: %s\n", path, strerror(errno));
+        return -1;
+    }
+    int n = 0, rc = 0;
+    char line[256];
+    while (rc == 0 && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        char *p = line;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p == '\0' || *p == '#')
+            continue;
+        if (!valid_name(p)) {
+            fprintf(stderr, "paxel: %s: bad repository name '%s'\n", path, p);
+            rc = -1;
+        } else if (n >= MAX_REPOS) {
+            fprintf(stderr, "paxel: %s: more than %d repositories\n", path, MAX_REPOS);
+            rc = -1;
+        } else {
+            snprintf(names[n++], 128, "%.127s", p);
+        }
+    }
+    fclose(f);
+    return rc < 0 ? -1 : n;
 }
 
 /* INDEX lines: "name version sha256 filename". Comments start with '#'.

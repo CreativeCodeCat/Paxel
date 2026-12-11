@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#include "fs.h"
 #include "paxel.h"
 
 int path_join(char *out, const char *a, const char *b)

@@ -10,7 +10,7 @@ all: paxel
 paxel: $(OBJ)
 	$(CC) $(CFLAGS) -o $@ $(OBJ)
 
-src/%.o: src/%.c src/paxel.h
+src/%.o: src/%.c $(wildcard src/*.h)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 clean:

@@ -10,6 +10,9 @@
 #include <unistd.h>
 
 #include "paxel.h"
+#include "ui.h"
+#include "proc.h"
+#include "fs.h"
 
 /* Bar width is the terminal width minus the text around it, like curl's
  * -# bar. Bounds keep it usable on very narrow or very wide terminals. */

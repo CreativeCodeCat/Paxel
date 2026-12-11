@@ -9,7 +9,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "paxel.h"
+#include "proc.h"
+#include "ui.h"
 
 /* The only place external programs are started.
  * fork -> child: redirect output, chdir, setenv, execvp -> parent keeps the pid. */

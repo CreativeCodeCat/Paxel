@@ -9,7 +9,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "paxel.h"
+#include "build.h"
+#include "fs.h"
+#include "proc.h"
+#include "repo.h"
+#include "ui.h"
 
 #define PKGFILE_NAME "PKGFILE"  /* read from pkgs/<repo>/<name>/PKGFILE */
 #define MAX_SOURCES 32
@@ -436,7 +440,40 @@ static int run_block(const char *label, const char *body, const struct config *c
     return ui_run(label, src, argv, envs, log_path, NULL, -1) < 0 ? -1 : 0;
 }
 
-static int build_package(const struct config *c, const char *name, struct recipe *r)
+/* Makes sure the REPOS file at the repository root lists repo. */
+static int repos_add(const struct config *c, const char *repo)
+{
+    char list_path[PATH_MAX_LEN];
+    if (path_join(list_path, c->repo, "REPOS") < 0)
+        return -1;
+    char names[MAX_REPOS][128];
+    int n = 0;
+    if (file_exists(list_path)) {
+        n = repos_read(list_path, names);
+        if (n < 0)
+            return -1;
+    }
+    for (int i = 0; i < n; i++)
+        if (strcmp(names[i], repo) == 0)
+            return 0;
+    if (n >= MAX_REPOS) {
+        fputs("paxel: too many repositories\n", stderr);
+        return -1;
+    }
+    FILE *f = fopen(list_path, "a");
+    if (!f) {
+        fprintf(stderr, "paxel: %s: %s\n", list_path, strerror(errno));
+        return -1;
+    }
+    fprintf(f, "%s\n", repo);
+    if (fclose(f) != 0) {
+        fprintf(stderr, "paxel: %s: %s\n", list_path, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+static int build_package(const struct config *c, const char *name, const char *repo, struct recipe *r)
 {
     char pkg_file[256], base_name[256];
     if (snprintf(pkg_file, sizeof pkg_file, "%s-%s.pkg.list.tar.zst", name, r->version) >= (int)sizeof pkg_file ||
@@ -445,7 +482,7 @@ static int build_package(const struct config *c, const char *name, struct recipe
 
     char build_root[PATH_MAX_LEN], base[PATH_MAX_LEN], src[PATH_MAX_LEN];
     char dest[PATH_MAX_LEN], files[PATH_MAX_LEN], hashfile[PATH_MAX_LEN];
-    char pkg_path[PATH_MAX_LEN], index[PATH_MAX_LEN], abs_files[PATH_MAX_LEN];
+    char pkg_path[PATH_MAX_LEN], index[PATH_MAX_LEN], abs_files[PATH_MAX_LEN], repo_dir[PATH_MAX_LEN];
 
     JOIN(build_root, c->root, "build");
     JOIN(base, build_root, base_name);
@@ -453,10 +490,11 @@ static int build_package(const struct config *c, const char *name, struct recipe
     JOIN(dest, base, "dest");
     JOIN(files, dest, "files");
     JOIN(hashfile, base, "sha256");
-    JOIN(pkg_path, c->repo, pkg_file);
-    JOIN(index, c->repo, "INDEX");
+    JOIN(repo_dir, c->repo, repo);
+    JOIN(pkg_path, repo_dir, pkg_file);
+    JOIN(index, repo_dir, "INDEX");
 
-    if (mkdir_p(c->cache, 0755) < 0 || mkdir_p(build_root, 0755) < 0) {
+    if (mkdir_p(c->cache, 0755) < 0 || mkdir_p(build_root, 0755) < 0 || mkdir_p(repo_dir, 0755) < 0) {
         fprintf(stderr, "paxel: cannot create directories under %s: %s\n", c->root, strerror(errno));
         return 1;
     }
@@ -587,6 +625,8 @@ static int build_package(const struct config *c, const char *name, struct recipe
         fputs("paxel: could not compute checksum\n", stderr);
         return 1;
     }
+    if (repos_add(c, repo) < 0)
+        return 1;
     if (update_index(index, name, r->version, sha, pkg_file) < 0) {
         fputs("paxel: could not update INDEX\n", stderr);
         return 1;
@@ -612,7 +652,7 @@ static int pkgfile_in(const char *repo, const char *name, char *out)
 
 /* Finds the PKGFILE for spec. "repo/name" names it directly; a bare "name" is
  * searched for in every repo under pkgs/ and must be in exactly one of them. */
-static int find_pkgfile(const char *spec, char *out)
+static int find_pkgfile(const char *spec, char *out, char *repo_out)
 {
     const char *slash = strchr(spec, '/');
     if (slash) {
@@ -631,6 +671,7 @@ static int find_pkgfile(const char *spec, char *out)
         }
         if (pkgfile_in(repo, name, out) < 0)
             return -1;
+        snprintf(repo_out, 256, "%s", repo);
         if (!file_exists(out)) {
             fprintf(stderr, "paxel: no package %s in pkgs/%s\n", name, repo);
             return -1;
@@ -667,6 +708,8 @@ static int find_pkgfile(const char *spec, char *out)
         matches++;
     }
     closedir(d);
+    if (matches == 1)
+        snprintf(repo_out, 256, "%s", found_repo);
 
     if (matches == 0) {
         fprintf(stderr, "paxel: no package %s under pkgs/\n", spec);
@@ -682,8 +725,8 @@ static int find_pkgfile(const char *spec, char *out)
 
 int cmd_build(const struct config *c, const char *spec)
 {
-    char pkgfile[PATH_MAX_LEN];
-    if (find_pkgfile(spec, pkgfile) < 0)
+    char pkgfile[PATH_MAX_LEN], repo[256];
+    if (find_pkgfile(spec, pkgfile, repo) < 0)
         return 1;
     /* the package name is the part after any "repo/" */
     const char *slash = strrchr(spec, '/');
@@ -702,7 +745,7 @@ int cmd_build(const struct config *c, const char *spec)
     }
     int rc = 1;
     if (load_recipe(pkgfile, name, r) == 0)
-        rc = build_package(c, name, r);
+        rc = build_package(c, name, repo, r);
     free_recipe(r);
     return rc;
 }
