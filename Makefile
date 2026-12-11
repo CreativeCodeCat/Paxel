@@ -18,9 +18,13 @@ DESTDIR ?=
 
 install: paxel
 	install -Dm 755 paxel $(DESTDIR)$(PREFIX)/bin/paxel
+	install -Dm 644 man/paxel.1 $(DESTDIR)$(PREFIX)/share/man/man1/paxel.1
+	install -Dm 644 completions/paxel.fish $(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/paxel.fish
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/paxel
+	rm -f $(DESTDIR)$(PREFIX)/share/man/man1/paxel.1
+	rm -f $(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/paxel.fish
 
 VERSION ?= 0.1.0
 

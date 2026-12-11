@@ -1026,6 +1026,36 @@ static const char *index_desc(const char *line)
     return p;
 }
 
+/* Hidden command for shell completion: prints each package name in the saved
+ * indexes, with its repository after a tab. Makes no network request. */
+static int cmd_names(const struct config *c)
+{
+    char list_path[PATH_MAX_LEN];
+    if (path_join(list_path, c->cache, "REPOS") < 0)
+        return 1;
+    char names[MAX_REPOS][128];
+    int nrepos = repos_load(c, list_path, names);
+    if (nrepos < 0)
+        return 1;
+    for (int i = 0; i < nrepos; i++) {
+        char repo_cache[PATH_MAX_LEN], index[PATH_MAX_LEN];
+        if (path_join(repo_cache, c->cache, names[i]) < 0 || path_join(index, repo_cache, "INDEX") < 0)
+            continue;
+        FILE *f = fopen(index, "r");
+        if (!f)
+            continue;
+        char line[512];
+        while (fgets(line, sizeof line, f)) {
+            char name[128];
+            if (line[0] == '#' || sscanf(line, "%127s", name) != 1)
+                continue;
+            printf("%s\t%s\n", name, names[i]);
+        }
+        fclose(f);
+    }
+    return 0;
+}
+
 static int cmd_search(const struct config *c, const char *text)
 {
     if (ensure_dirs(c) < 0)
@@ -1309,6 +1339,8 @@ int main(int argc, char **argv)
         return 1;
     ui_init(no_color);
 
+    if (!strcmp(cmd, "__names") && argc == 2)   /* used by the fish completions */
+        return cmd_names(&c);
     if (!strcmp(cmd, "install") && argc == 3)
         return install_one(&c, argv[2], 0);
     if (!strcmp(cmd, "sync") && (argc == 2 || (argc == 3 && !strcmp(argv[2], "--offline"))))

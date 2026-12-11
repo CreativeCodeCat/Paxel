@@ -1,0 +1,186 @@
+.TH PAXEL 1 "" "paxel 0.1.0" "User Commands"
+.SH NAME
+paxel \- a small package manager
+.SH SYNOPSIS
+.B paxel
+.I command
+[\fIargs\fR]
+.RI [ options ]
+.SH DESCRIPTION
+.B paxel
+installs packages from a repository and builds packages from upstream source
+using recipes kept in
+.IR pkgs/ .
+Every external program is started with fork, exec and wait.
+.SH COMMANDS
+.TP
+.BI "install " "[repo/]name[@version]"
+Download, verify and install a package. The package's
+.B depends
+are installed first. If the same version is already installed, nothing is done
+unless
+.B \-\-force
+is given.
+.TP
+.BI "uninstall " name
+Remove an installed package and the files it installed.
+.TP
+.BR "update " [ name ]
+List the packages that have a newer version, ask, then install them. Without
+.IR name ,
+every installed package is checked.
+.TP
+.BR "sync " [ \-\-offline ]
+Save the repository indexes so that
+.B install
+and
+.B search
+work without the mirror. With
+.BR \-\-offline ,
+also download every package archive.
+.TP
+.B list
+List installed packages with their versions.
+.TP
+.BI "build " "[repo/]name"
+Build a package from its recipe in
+.IR pkgs/ ,
+add the archive to the repository and update its
+.B INDEX
+file. The recipe's
+.B makedepends
+are installed before the build and removed afterwards, unless
+.B \-\-keep\-makedepends
+is given. The recipe's
+.B install
+script, if any, is stored in the archive.
+.TP
+.B "build \-\-all"
+Build every package in
+.I pkgs/
+that is not already in its repository. The run continues past failures and
+exits with status 1 if any build failed.
+.TP
+.BI "search " [text]
+List repository packages whose name contains
+.IR text .
+Installed packages are shown in a different colour.
+.TP
+.B help
+Show a short usage message.
+.SH OPTIONS
+.TP
+.BR \-v ", " \-\-verbose
+Show the full output of build steps.
+.TP
+.BR \-f ", " \-\-force
+Reinstall a package even when that version is installed.
+.TP
+.BR \-y ", " \-\-yes
+Answer yes to questions, such as the one asked by
+.BR update .
+.TP
+.B \-\-keep\-makedepends
+For
+.BR build :
+leave the makedepends that were installed for the build in place.
+.PP
+Options can be placed anywhere on the command line.
+.SH CONFIGURATION
+The configuration file is
+.I $XDG_CONFIG_HOME/paxel/paxel.conf
+(default
+.IR ~/.config/paxel/paxel.conf ).
+It uses INI-style sections.
+.TP
+.B [core]
+.TP
+.BI "mirror = " path-or-url
+The repository directory, or an
+.B http(s)://
+URL. It must be a local directory for
+.BR build .
+.TP
+.BI "no_color = " true
+Turn colour off.
+.TP
+.B [repos]
+.TP
+.BI "enabled = " "name ..."
+The repositories used by
+.BR install ,
+.BR search ,
+.BR update
+and
+.BR sync .
+Names are separated by spaces or commas. Without this line, every repository
+listed in
+.B REPOS
+is used.
+.TP
+.BI "source = " "name = location"
+A repository with its own directory or URL. Its
+.B INDEX
+and archives sit directly in
+.IR location .
+A source with the same name as a repository in
+.B REPOS
+replaces it. A
+.B build
+of a package in that repository writes into the source's directory, so a local
+source can be built without a
+.B mirror
+setting.
+.PP
+.B PAXEL_MIRROR
+overrides
+.B mirror
+when it is set.
+.SH ENVIRONMENT
+.TP
+.B PAXEL_MIRROR
+Repository directory or URL. Overrides
+.B mirror
+in the configuration file.
+.TP
+.B PAXEL_PREFIX
+Where package files are installed. Default:
+.IR ~/.local .
+Install scripts run only when this is
+.IR / .
+.TP
+.B PAXEL_ROOT
+State directory. Default:
+.IR ~/.paxel .
+.TP
+.B NO_COLOR
+Turn colour off when set.
+.TP
+.B XDG_CONFIG_HOME
+Base directory for the configuration file. Default:
+.IR ~/.config .
+.SH FILES
+.TP
+.I ~/.config/paxel/paxel.conf
+Configuration file.
+.TP
+.I $PAXEL_ROOT/cache
+Downloaded indexes and archives.
+.TP
+.I $PAXEL_ROOT/db
+Installed-package database. Each file holds the version and the installed paths.
+.TP
+.I $PAXEL_ROOT/staging
+Build and install staging areas.
+.TP
+.I pkgs/<repo>/<name>/PKGFILE
+Package recipe, read by
+.BR build .
+.SH EXIT STATUS
+.B paxel
+exits with 0 on success and 1 on failure.
+.SH SEE ALSO
+The
+.B README.md
+in the project directory describes the recipe format (PKGFILE) and the
+repository layout.
