@@ -18,7 +18,7 @@
 #define USAGE                                                             \
     "usage: paxel <command> [args]\n"                                     \
     "  install [repo/]<name>[@version]  download, verify and install a package\n" \
-    "  remove  <name>            remove an installed package\n"             \
+    "  uninstall <name>          uninstall an installed package\n"         \
     "  list                      list installed packages\n"                 \
     "  build   [repo/]<name>     build a package from upstream source into PAXEL_REPO\n" \
     "  search  [text]            list repository packages whose name contains text\n" \
@@ -257,7 +257,7 @@ static int remove_package(const struct config *c, const char *name)
         fprintf(stderr, "paxel: unlink %s: %s\n", db_file, strerror(errno));
         return -1;
     }
-    printf("%s\xe2\x9c\x93%s removed %s\n", col_green, col_reset, name);   /* ✓ */
+    printf("%s\xe2\x9c\x93%s uninstalled %s\n", col_green, col_reset, name);   /* ✓ */
     return 0;
 }
 
@@ -569,7 +569,7 @@ static int install_one(const struct config *c, const char *spec, int depth)
     return 0;
 }
 
-static int cmd_remove(const struct config *c, const char *name)
+static int cmd_uninstall(const struct config *c, const char *name)
 {
     if (!valid_name(name)) {
         fprintf(stderr, "paxel: bad package name '%s'\n", name);
@@ -734,8 +734,8 @@ int main(int argc, char **argv)
 
     if (!strcmp(cmd, "install") && argc == 3)
         return install_one(&c, argv[2], 0);
-    if (!strcmp(cmd, "remove") && argc == 3)
-        return cmd_remove(&c, argv[2]);
+    if (!strcmp(cmd, "uninstall") && argc == 3)
+        return cmd_uninstall(&c, argv[2]);
     if (!strcmp(cmd, "list") && argc == 2)
         return cmd_list(&c);
     if (!strcmp(cmd, "build") && argc == 3)
