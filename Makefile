@@ -3,7 +3,7 @@ CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -O2
 SRC    := src/main.c src/proc.c src/fs.c src/repo.c src/build.c src/ui.c
 OBJ    := $(SRC:.c=.o)
 
-.PHONY: all clean
+.PHONY: all clean install uninstall dist package
 
 all: paxel
 
@@ -12,6 +12,29 @@ paxel: $(OBJ)
 
 src/%.o: src/%.c $(wildcard src/*.h)
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+PREFIX  ?= /usr/local
+DESTDIR ?=
+
+install: paxel
+	install -Dm 755 paxel $(DESTDIR)$(PREFIX)/bin/paxel
+
+uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/paxel
+
+VERSION ?= 0.1.0
+
+# Source tarball for the paxel package (pkgs/core/paxel). Build outputs, the
+# repository and the package folders are left out.
+dist:
+	mkdir -p pkgs/core/paxel
+	tar -czf pkgs/core/paxel/paxel-$(VERSION).tar.gz --exclude-vcs \
+	    --exclude=./pkgs --exclude=./repo --exclude='*.o' --exclude=./paxel \
+	    --transform 's,^\.,paxel-$(VERSION),' .
+
+# Builds the paxel package into the repository (PAXEL_REPO, see README).
+package: dist paxel
+	./paxel build core/paxel
 
 clean:
 	rm -f $(OBJ) paxel

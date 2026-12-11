@@ -1,0 +1,16 @@
+# paxel, built from this project. `make package` makes the source tarball
+# (paxel-<version>.tar.gz, next to this file) and then runs paxel build.
+
+[paxel]
+version = 0.1.0
+desc = A small package manager written in C that uses fork, exec and wait
+source = paxel-0.1.0.tar.gz
+sha256=SKIP
+
+build {
+  make
+}
+
+package {
+  make install DESTDIR="$PAXEL_STAGE" PREFIX=/usr
+}
