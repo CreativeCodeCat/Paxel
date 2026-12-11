@@ -20,6 +20,7 @@
     "  install [repo/]<name>[@version]  download, verify and install a package\n" \
     "  uninstall <name>          uninstall an installed package\n"         \
     "  update  [name]            list upgrades and, after asking, install them\n" \
+    "  sync                      download the repository indexes for offline use\n" \
     "  list                      list installed packages\n"                 \
     "  build   [repo/]<name>     build a package from upstream source into PAXEL_REPO\n" \
     "  search  [text]            list repository packages whose name contains text\n" \
@@ -291,6 +292,52 @@ static int split_spec(const char *spec, char *name, size_t nsz, char *want, size
 
 static int install_one(const struct config *c, const char *spec, int depth);
 
+/* Downloads a repository file to cache_file. The copy is made under a
+ * temporary name first, so a failed download keeps the old copy. */
+static int fetch_fresh(const struct config *c, const char *rel, const char *cache_file)
+{
+    char tmp[PATH_MAX_LEN], log[PATH_MAX_LEN];
+    if (snprintf(tmp, sizeof tmp, "%s.new", cache_file) >= (int)sizeof tmp ||
+        snprintf(log, sizeof log, "%s.log", tmp) >= (int)sizeof log)
+        return -1;
+    int fetched;
+    if (repo_is_url(c->repo)) {
+        /* quiet: the caller decides what to say if the mirror is unreachable */
+        char url[PATH_MAX_LEN];
+        if (path_join(url, c->repo, rel) < 0)
+            return -1;
+        char *argv[] = {"curl", "-fsSL", "--proto", "=http,https", "-o", tmp, url, NULL};
+        fetched = run_cmd_log(NULL, argv, NULL, log);
+        unlink(log);
+    } else {
+        fetched = repo_fetch(c, rel, tmp);
+    }
+    if (fetched == 0) {
+        if (rename(tmp, cache_file) == 0)
+            return 0;
+        fprintf(stderr, "paxel: rename %s: %s\n", cache_file, strerror(errno));
+    }
+    unlink(tmp);
+    return -1;
+}
+
+/* Like fetch_fresh, but when the repository cannot be reached the copy from the
+ * last sync is used, with a warning. */
+static int fetch_cached(const struct config *c, const char *rel, const char *cache_file,
+                        const char *what)
+{
+    if (fetch_fresh(c, rel, cache_file) == 0)
+        return 0;
+    if (file_exists(cache_file)) {
+        fprintf(stderr, "paxel: warning: could not fetch %s from '%s'; using the copy from the last sync\n",
+                what, c->repo);
+        return 0;
+    }
+    fprintf(stderr, "paxel: cannot fetch %s from '%s', and there is no synced copy (run paxel sync)\n",
+            what, c->repo);
+    return -1;
+}
+
 /* Fetches <repo>/INDEX into <cache>/<repo>/INDEX and returns that path. */
 static int fetch_repo_index(const struct config *c, const char *repo, char *index_out)
 {
@@ -300,11 +347,11 @@ static int fetch_repo_index(const struct config *c, const char *repo, char *inde
         fputs("paxel: path too long\n", stderr);
         return -1;
     }
-    if (mkdir_p(repo_cache, 0755) < 0 || repo_fetch(c, rel, index_out) < 0) {
-        fprintf(stderr, "paxel: cannot fetch index of repository '%s' from '%s'\n", repo, c->repo);
+    if (mkdir_p(repo_cache, 0755) < 0)
         return -1;
-    }
-    return 0;
+    char what[300];
+    snprintf(what, sizeof what, "the index of repository '%s'", repo);
+    return fetch_cached(c, rel, index_out, what);
 }
 
 /* Finds name (at version want, if not empty) in the repositories. repo_only,
@@ -317,10 +364,8 @@ static int find_in_repos(const struct config *c, const char *repo_only, const ch
     char list_path[PATH_MAX_LEN];
     if (path_join(list_path, c->cache, "REPOS") < 0)
         return -1;
-    if (repo_fetch(c, "REPOS", list_path) < 0) {
-        fprintf(stderr, "paxel: cannot fetch repository list from '%s'\n", c->repo);
+    if (fetch_cached(c, "REPOS", list_path, "the repository list") < 0)
         return -1;
-    }
     char names[MAX_REPOS][128];
     int n = repos_read(list_path, names);
     if (n < 0)
@@ -509,7 +554,10 @@ static int install_one(const struct config *c, const char *spec, int depth)
     char label[300];
     snprintf(label, sizeof label, "fetch %s %s", name, e.version);
     int fetched;
-    if (repo_is_url(c->repo)) {
+    if (file_exists(archive) && verify_sha256(archive, e.sha256) == 0) {
+        printf("%s\xe2\x9c\x93%s cached %s %s\n", col_green, col_reset, name, e.version);   /* ✓ */
+        fetched = 0;
+    } else if (repo_is_url(c->repo)) {
         char url[PATH_MAX_LEN];
         if (path_join(url, c->repo, rel) < 0) {
             fputs("paxel: path too long\n", stderr);
@@ -687,10 +735,8 @@ static int cmd_search(const struct config *c, const char *text)
     char list_path[PATH_MAX_LEN];
     if (path_join(list_path, c->cache, "REPOS") < 0)
         return 1;
-    if (repo_fetch(c, "REPOS", list_path) < 0) {
-        fprintf(stderr, "paxel: cannot fetch repository list from '%s'\n", c->repo);
+    if (fetch_cached(c, "REPOS", list_path, "the repository list") < 0)
         return 1;
-    }
     char names[MAX_REPOS][128];
     int nrepos = repos_read(list_path, names);
     if (nrepos < 0)
@@ -773,6 +819,51 @@ static int plan_update(const struct config *c, const char *name, const char *ins
         return 0;
     snprintf(to, 128, "%s", e.version);
     return 1;
+}
+
+/* Downloads the repository lists and indexes into the cache, so search and
+ * install still work when the mirror cannot be reached. */
+static int cmd_sync(const struct config *c)
+{
+    if (ensure_dirs(c) < 0)
+        return 1;
+    char list_path[PATH_MAX_LEN];
+    if (path_join(list_path, c->cache, "REPOS") < 0)
+        return 1;
+    if (fetch_fresh(c, "REPOS", list_path) < 0) {
+        fprintf(stderr, "paxel: cannot fetch repository list from '%s'\n", c->repo);
+        return 1;
+    }
+    char names[MAX_REPOS][128];
+    int n = repos_read(list_path, names);
+    if (n < 0)
+        return 1;
+
+    int rc = 0;
+    for (int i = 0; i < n; i++) {
+        char repo_cache[PATH_MAX_LEN], rel[PATH_MAX_LEN], index[PATH_MAX_LEN];
+        if (path_join(repo_cache, c->cache, names[i]) < 0 || path_join(rel, names[i], "INDEX") < 0 ||
+            path_join(index, repo_cache, "INDEX") < 0 || mkdir_p(repo_cache, 0755) < 0) {
+            rc = 1;
+            continue;
+        }
+        if (fetch_fresh(c, rel, index) < 0) {
+            fprintf(stderr, "paxel: cannot fetch the index of repository '%s'\n", names[i]);
+            rc = 1;
+            continue;
+        }
+        int packages = 0;
+        FILE *f = fopen(index, "r");
+        char line[512];
+        while (f && fgets(line, sizeof line, f))
+            if (line[0] != '#' && line[0] != '\n')
+                packages++;
+        if (f)
+            fclose(f);
+        printf("%s\xe2\x9c\x93%s synced %s: %d package%s\n", col_green, col_reset, names[i],
+               packages, packages == 1 ? "" : "s");   /* ✓ */
+    }
+    return rc;
 }
 
 static int cmd_update(const struct config *c, const char *only)
@@ -916,6 +1007,8 @@ int main(int argc, char **argv)
 
     if (!strcmp(cmd, "install") && argc == 3)
         return install_one(&c, argv[2], 0);
+    if (!strcmp(cmd, "sync") && argc == 2)
+        return cmd_sync(&c);
     if (!strcmp(cmd, "update") && (argc == 2 || argc == 3))
         return cmd_update(&c, argc == 3 ? argv[2] : NULL);
     if (!strcmp(cmd, "uninstall") && argc == 3)

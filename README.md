@@ -22,14 +22,24 @@ use them.
 ```
 paxel install [repo/]<name>[@version]   download, verify and install a package
 paxel uninstall <name>                  uninstall an installed package
+paxel update [name]                     list upgrades, ask, then install them
+paxel sync                              save the repository indexes for offline use
 paxel list                              list installed packages
 paxel build [repo/]<name>               build a package from pkgs/ into the repository
 paxel search [text]                     list repository packages whose name contains text
 paxel help                              show usage
 ```
 
-`-v` (or `--verbose`) shows the full output of build steps instead of a
-progress line.
+Options can go anywhere on the line:
+
+- `-v` / `--verbose` shows the full output of build steps.
+- `-f` / `--force` reinstalls a package even when that version is installed.
+- `-y` / `--yes` answers yes to questions, such as the update prompt.
+
+`install`, `search` and `update` download the current indexes each time. If
+the mirror cannot be reached, they use the copy saved by the last `paxel sync`
+and print a warning. A package whose archive was downloaded before (and still
+matches its checksum) can be installed without the mirror.
 
 Output is coloured when stdout is a terminal. Set `NO_COLOR` to turn colour off.
 
