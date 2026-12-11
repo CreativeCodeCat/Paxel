@@ -20,7 +20,7 @@
     "  install [repo/]<name>[@version]  download, verify and install a package\n" \
     "  uninstall <name>          uninstall an installed package\n"         \
     "  update  [name]            list upgrades and, after asking, install them\n" \
-    "  sync                      download the repository indexes for offline use\n" \
+    "  sync [--offline]          save the indexes; --offline also downloads every package\n" \
     "  list                      list installed packages\n"                 \
     "  build   [repo/]<name>     build a package from upstream source into PAXEL_REPO\n" \
     "  search  [text]            list repository packages whose name contains text\n" \
@@ -292,7 +292,75 @@ static int split_spec(const char *spec, char *name, size_t nsz, char *want, size
 
 static int install_one(const struct config *c, const char *spec, int depth);
 
-/* Downloads a repository file to cache_file. The copy is made under a
+/* Downloads one archive of repository rel to archive, with a live line. */
+static int download_archive(const struct config *c, const char *name, const char *version,
+                            const char *rel, const char *archive)
+{
+    char label[300];
+    snprintf(label, sizeof label, "fetch %s %s", name, version);
+    if (repo_is_url(c->repo)) {
+        char url[PATH_MAX_LEN];
+        if (path_join(url, c->repo, rel) < 0) {
+            fputs("paxel: path too long\n", stderr);
+            return -1;
+        }
+        return fetch_url_labeled(url, archive, label);
+    }
+    char src[PATH_MAX_LEN], log_file[PATH_MAX_LEN];
+    if (path_join(src, c->repo, rel) < 0 ||
+        snprintf(log_file, sizeof log_file, "%s/%s.fetch.log", c->staging, name) >=
+            (int)sizeof log_file) {
+        fputs("paxel: path too long\n", stderr);
+        return -1;
+    }
+    char *cp[] = {"cp", "-f", src, (char *)archive, NULL};
+    int rc = ui_run(label, NULL, cp, NULL, log_file, NULL, -1);
+    unlink(log_file);
+    return rc;
+}
+
+/* Downloads every archive listed in index that is not already cached with a
+ * matching checksum. Returns -1 if any failed. */
+static int sync_archives(const struct config *c, const char *repo, const char *index)
+{
+    char repo_cache[PATH_MAX_LEN];
+    if (path_join(repo_cache, c->cache, repo) < 0)
+        return -1;
+    FILE *f = fopen(index, "r");
+    if (!f) {
+        fprintf(stderr, "paxel: %s: %s\n", index, strerror(errno));
+        return -1;
+    }
+    int rc = 0;
+    char line[512];
+    while (fgets(line, sizeof line, f)) {
+        char name[128], version[128], sha[128], file[128];
+        if (line[0] == '#' || sscanf(line, "%127s %127s %127s %127s", name, version, sha, file) != 4)
+            continue;
+        if (!valid_name(name) || !valid_name(version) || !valid_name(file)) {
+            fprintf(stderr, "paxel: bad line in the index of '%s'\n", repo);
+            rc = -1;
+            continue;
+        }
+        char archive[PATH_MAX_LEN], rel[PATH_MAX_LEN];
+        if (path_join(archive, repo_cache, file) < 0 || path_join(rel, repo, file) < 0) {
+            rc = -1;
+            continue;
+        }
+        if (file_exists(archive) && verify_sha256(archive, sha) == 0)
+            continue;   /* already downloaded: say nothing */
+        if (download_archive(c, name, version, rel, archive) < 0 ||
+            verify_sha256(archive, sha) < 0) {
+            fprintf(stderr, "paxel: could not download %s %s\n", name, version);
+            unlink(archive);
+            rc = -1;
+        }
+    }
+    fclose(f);
+    return rc;
+}
+
+/* Downloads the repository file rel to cache_file. The copy is made under a
  * temporary name first, so a failed download keeps the old copy. */
 static int fetch_fresh(const struct config *c, const char *rel, const char *cache_file)
 {
@@ -551,30 +619,12 @@ static int install_one(const struct config *c, const char *spec, int depth)
         fprintf(stderr, "paxel: cannot create %s: %s\n", repo_cache, strerror(errno));
         return 1;
     }
-    char label[300];
-    snprintf(label, sizeof label, "fetch %s %s", name, e.version);
     int fetched;
     if (file_exists(archive) && verify_sha256(archive, e.sha256) == 0) {
         printf("%s\xe2\x9c\x93%s cached %s %s\n", col_green, col_reset, name, e.version);   /* ✓ */
         fetched = 0;
-    } else if (repo_is_url(c->repo)) {
-        char url[PATH_MAX_LEN];
-        if (path_join(url, c->repo, rel) < 0) {
-            fputs("paxel: path too long\n", stderr);
-            return 1;
-        }
-        fetched = fetch_url_labeled(url, archive, label);
     } else {
-        char src[PATH_MAX_LEN], log_file[PATH_MAX_LEN];
-        if (path_join(src, c->repo, rel) < 0 ||
-            snprintf(log_file, sizeof log_file, "%s/%s.fetch.log", c->staging, name) >=
-                (int)sizeof log_file) {
-            fputs("paxel: path too long\n", stderr);
-            return 1;
-        }
-        char *cp[] = {"cp", "-f", src, archive, NULL};
-        fetched = ui_run(label, NULL, cp, NULL, log_file, NULL, -1);
-        unlink(log_file);
+        fetched = download_archive(c, name, e.version, rel, archive);
     }
     if (fetched < 0) {
         fprintf(stderr, "paxel: download of '%s' failed\n", e.file);
@@ -823,7 +873,7 @@ static int plan_update(const struct config *c, const char *name, const char *ins
 
 /* Downloads the repository lists and indexes into the cache, so search and
  * install still work when the mirror cannot be reached. */
-static int cmd_sync(const struct config *c)
+static int cmd_sync(const struct config *c, int offline)
 {
     if (ensure_dirs(c) < 0)
         return 1;
@@ -862,6 +912,8 @@ static int cmd_sync(const struct config *c)
             fclose(f);
         printf("%s\xe2\x9c\x93%s synced %s: %d package%s\n", col_green, col_reset, names[i],
                packages, packages == 1 ? "" : "s");   /* ✓ */
+        if (offline && sync_archives(c, names[i], index) < 0)
+            rc = 1;
     }
     return rc;
 }
@@ -1007,8 +1059,8 @@ int main(int argc, char **argv)
 
     if (!strcmp(cmd, "install") && argc == 3)
         return install_one(&c, argv[2], 0);
-    if (!strcmp(cmd, "sync") && argc == 2)
-        return cmd_sync(&c);
+    if (!strcmp(cmd, "sync") && (argc == 2 || (argc == 3 && !strcmp(argv[2], "--offline"))))
+        return cmd_sync(&c, argc == 3);
     if (!strcmp(cmd, "update") && (argc == 2 || argc == 3))
         return cmd_update(&c, argc == 3 ? argv[2] : NULL);
     if (!strcmp(cmd, "uninstall") && argc == 3)
