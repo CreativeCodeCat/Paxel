@@ -22,5 +22,7 @@ struct entry {
 
 /* Set by -v (main.c): show command output instead of logging it. */
 extern int paxel_verbose;
+/* Set by -f (main.c): reinstall even when this version is already installed. */
+extern int paxel_force;
 
 #endif

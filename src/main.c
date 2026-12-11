@@ -19,6 +19,7 @@
     "usage: paxel <command> [args]\n"                                     \
     "  install [repo/]<name>[@version]  download, verify and install a package\n" \
     "  uninstall <name>          uninstall an installed package\n"         \
+    "  update  [name]            list upgrades and, after asking, install them\n" \
     "  list                      list installed packages\n"                 \
     "  build   [repo/]<name>     build a package from upstream source into PAXEL_REPO\n" \
     "  search  [text]            list repository packages whose name contains text\n" \
@@ -26,6 +27,8 @@
     "\n"                                                                  \
     "options:\n"                                                          \
     "  -v, --verbose  show the full output of build steps\n"              \
+    "  -f, --force    reinstall even if this version is already installed\n" \
+    "  -y, --yes      answer yes to questions, such as the update prompt\n"    \
     "\n"                                                                  \
     "environment:\n"                                                      \
     "  PAXEL_REPO     repository directory or http(s):// URL (required, or set\n" \
@@ -404,6 +407,23 @@ static int install_depends(const struct config *c, const char *stage, int depth)
     return rc;
 }
 
+/* 0 when PAXEL_PREFIX and PAXEL_ROOT can be written to. Otherwise says sudo
+ * is needed and returns -1. */
+static int check_install_paths(const struct config *c)
+{
+    if (!path_under_home(c->prefix) && !path_writable(c->prefix)) {
+        fprintf(stderr, "paxel: PAXEL_PREFIX %s is outside your home directory and cannot be "
+                "written to: sudo is needed to install there\n", c->prefix);
+        return -1;
+    }
+    if (!path_under_home(c->root) && !path_writable(c->root)) {
+        fprintf(stderr, "paxel: PAXEL_ROOT %s is outside your home directory and cannot be "
+                "written to: sudo is needed to install there\n", c->root);
+        return -1;
+    }
+    return 0;
+}
+
 static int install_one(const struct config *c, const char *spec, int depth)
 {
     /* spec is [repo/]name[@version] */
@@ -432,16 +452,8 @@ static int install_one(const struct config *c, const char *spec, int depth)
         fprintf(stderr, "paxel: bad package spec '%s'\n", spec);
         return 1;
     }
-    if (!path_under_home(c->prefix) && !path_writable(c->prefix)) {
-        fprintf(stderr, "paxel: PAXEL_PREFIX %s is outside your home directory and cannot be "
-                "written to: sudo is needed to install there\n", c->prefix);
+    if (check_install_paths(c) < 0)
         return 1;
-    }
-    if (!path_under_home(c->root) && !path_writable(c->root)) {
-        fprintf(stderr, "paxel: PAXEL_ROOT %s is outside your home directory and cannot be "
-                "written to: sudo is needed to install there\n", c->root);
-        return 1;
-    }
     if (ensure_dirs(c) < 0)
         return 1;
 
@@ -470,13 +482,19 @@ static int install_one(const struct config *c, const char *spec, int depth)
     /* 2. already installed? replace it if the version differs */
     char installed[128];
     if (db_read_version(db_file, installed, sizeof installed) == 0) {
-        if (strcmp(installed, e.version) == 0) {
-            printf("%s==>%s %s %s is already installed\n", col_blue, col_reset, name, e.version);
+        int same = strcmp(installed, e.version) == 0;
+        if (same && !paxel_force) {
+            printf("%s\xe2\x9c\x93%s %s %s is already installed\n", col_green, col_reset, name, e.version);   /* ✓ */
             return 0;
         }
-        printf("%s==>%s replacing %s %s\n", col_blue, col_reset, name, installed);
-        if (remove_package(c, name) < 0)
-            return 1;
+        if (same) {
+            /* same version: files are overwritten in place, nothing is removed first */
+            printf("%s\xe2\x9c\x93%s reinstalling %s %s\n", col_green, col_reset, name, installed);   /* ✓ */
+        } else {
+            printf("%s\xe2\x9c\x93%s replacing %s %s\n", col_green, col_reset, name, installed);   /* ✓ */
+            if (remove_package(c, name) < 0)
+                return 1;
+        }
     }
 
     /* 3. fetch and verify the archive */
@@ -488,8 +506,29 @@ static int install_one(const struct config *c, const char *spec, int depth)
         fprintf(stderr, "paxel: cannot create %s: %s\n", repo_cache, strerror(errno));
         return 1;
     }
-    printf("%s==>%s fetching %s %s\n", col_blue, col_reset, name, e.version);
-    if (repo_fetch(c, rel, archive) < 0) {
+    char label[300];
+    snprintf(label, sizeof label, "fetch %s %s", name, e.version);
+    int fetched;
+    if (repo_is_url(c->repo)) {
+        char url[PATH_MAX_LEN];
+        if (path_join(url, c->repo, rel) < 0) {
+            fputs("paxel: path too long\n", stderr);
+            return 1;
+        }
+        fetched = fetch_url_labeled(url, archive, label);
+    } else {
+        char src[PATH_MAX_LEN], log_file[PATH_MAX_LEN];
+        if (path_join(src, c->repo, rel) < 0 ||
+            snprintf(log_file, sizeof log_file, "%s/%s.fetch.log", c->staging, name) >=
+                (int)sizeof log_file) {
+            fputs("paxel: path too long\n", stderr);
+            return 1;
+        }
+        char *cp[] = {"cp", "-f", src, archive, NULL};
+        fetched = ui_run(label, NULL, cp, NULL, log_file, NULL, -1);
+        unlink(log_file);
+    }
+    if (fetched < 0) {
         fprintf(stderr, "paxel: download of '%s' failed\n", e.file);
         return 1;
     }
@@ -709,19 +748,152 @@ static int cmd_search(const struct config *c, const char *text)
     return 0;
 }
 
+/* Set by -y: answer yes to the update question. */
+static int paxel_yes = 0;
+
+#define MAX_UPDATE 1024
+
+struct upgrade {
+    char name[128], from[128], to[128];
+};
+
+/* Looks up one installed package. Returns 1 when the repositories have a
+ * different version (to is set), 0 when it is up to date, 2 when no repository
+ * has it, -1 on error. */
+static int plan_update(const struct config *c, const char *name, const char *installed, char *to)
+{
+    struct entry e;
+    char repo[256];
+    int r = find_in_repos(c, NULL, name, "", &e, repo);
+    if (r < 0)
+        return -1;
+    if (r > 0)
+        return 2;
+    if (strcmp(e.version, installed) == 0)
+        return 0;
+    snprintf(to, 128, "%s", e.version);
+    return 1;
+}
+
+static int cmd_update(const struct config *c, const char *only)
+{
+    /* the installed packages: one name, or all of them. The names are read
+     * first, because installing changes the database folder. */
+    static char names[MAX_UPDATE][128];
+    int count = 0;
+    if (only) {
+        char path[PATH_MAX_LEN], installed[128];
+        if (!valid_name(only) || path_join(path, c->db, only) < 0 ||
+            db_read_version(path, installed, sizeof installed) != 0) {
+            fprintf(stderr, "paxel: '%s' is not installed\n", only);
+            return 1;
+        }
+        snprintf(names[count++], sizeof names[0], "%s", only);
+    } else {
+        DIR *d = opendir(c->db);
+        if (!d) {
+            if (errno == ENOENT)
+                return 0;
+            fprintf(stderr, "paxel: %s: %s\n", c->db, strerror(errno));
+            return 1;
+        }
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL) {
+            if (de->d_name[0] == '.')
+                continue;
+            if (count >= MAX_UPDATE) {
+                fprintf(stderr, "paxel: more than %d installed packages\n", MAX_UPDATE);
+                break;
+            }
+            snprintf(names[count++], sizeof names[0], "%.127s", de->d_name);
+        }
+        closedir(d);
+    }
+
+    /* 1. work out what would change; nothing is installed yet */
+    static struct upgrade ups[MAX_UPDATE];
+    int nups = 0, rc = 0;
+    for (int i = 0; i < count; i++) {
+        char path[PATH_MAX_LEN], installed[128], to[128];
+        if (path_join(path, c->db, names[i]) < 0 ||
+            db_read_version(path, installed, sizeof installed) != 0)
+            continue;
+        int p = plan_update(c, names[i], installed, to);
+        if (p < 0) {
+            rc = 1;
+        } else if (p == 2) {
+            fprintf(stderr, "paxel: %s is not in any repository; skipped\n", names[i]);
+        } else if (p == 0) {
+            if (only)
+                printf("%s\xe2\x9c\x93%s %s %s is up to date\n", col_green, col_reset, names[i], installed);
+        } else if (nups < MAX_UPDATE) {
+            struct upgrade *u = &ups[nups++];
+            snprintf(u->name, sizeof u->name, "%s", names[i]);
+            snprintf(u->from, sizeof u->from, "%s", installed);
+            snprintf(u->to, sizeof u->to, "%s", to);
+        }
+    }
+
+    if (nups == 0) {
+        if (!only)
+            printf("%s\xe2\x9c\x93%s all packages are up to date\n", col_green, col_reset);
+        return rc;
+    }
+
+    /* 2. list the updates */
+    printf("%s==>%s %d update%s available:\n", col_blue, col_reset, nups, nups == 1 ? "" : "s");
+    for (int i = 0; i < nups; i++)
+        printf("    %s%-20s%s %s -> %s\n", col_bold, ups[i].name, col_reset, ups[i].from, ups[i].to);
+
+    /* 3. ask before installing anything */
+    if (!paxel_yes) {
+        if (!isatty(STDIN_FILENO)) {
+            fputs("paxel: no terminal to ask on; run again with -y to apply the updates\n", stderr);
+            return 1;
+        }
+        printf("Install these updates? [y/N] ");
+        fflush(stdout);
+        char answer[16] = "";
+        if (!fgets(answer, sizeof answer, stdin))
+            answer[0] = '\0';
+        if (answer[0] != 'y' && answer[0] != 'Y') {
+            printf("%scancelled%s\n", col_dim, col_reset);
+            return rc;
+        }
+    }
+
+    /* 4. install them; sudo is only mentioned once the user has said yes */
+    fflush(stdout);
+    if (check_install_paths(c) < 0)
+        return 1;
+    for (int i = 0; i < nups; i++) {
+        if (install_one(c, ups[i].name, 0) != 0)
+            rc = 1;
+    }
+    return rc;
+}
+
 int paxel_verbose = 0;
+int paxel_force = 0;
 
 int main(int argc, char **argv)
 {
     ui_init();
 
-    /* -v may come before the command; drop it so the rest sees the usual argv */
-    if (argc > 1 && (!strcmp(argv[1], "-v") || !strcmp(argv[1], "--verbose"))) {
-        paxel_verbose = 1;
-        argv[1] = argv[0];
-        argv++;
-        argc--;
+    /* -v and -f may appear anywhere; remove them so the rest sees the usual argv */
+    int kept = 1;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-v") || !strcmp(argv[i], "--verbose"))
+            paxel_verbose = 1;
+        else if (!strcmp(argv[i], "-f") || !strcmp(argv[i], "--force"))
+            paxel_force = 1;
+        else if (!strcmp(argv[i], "-y") || !strcmp(argv[i], "--yes"))
+            paxel_yes = 1;
+        else
+            argv[kept++] = argv[i];
     }
+    argc = kept;
+    argv[argc] = NULL;
 
     if (argc < 2) {
         fputs(USAGE, stderr);
@@ -744,6 +916,8 @@ int main(int argc, char **argv)
 
     if (!strcmp(cmd, "install") && argc == 3)
         return install_one(&c, argv[2], 0);
+    if (!strcmp(cmd, "update") && (argc == 2 || argc == 3))
+        return cmd_update(&c, argc == 3 ? argv[2] : NULL);
     if (!strcmp(cmd, "uninstall") && argc == 3)
         return cmd_uninstall(&c, argv[2]);
     if (!strcmp(cmd, "list") && argc == 2)
