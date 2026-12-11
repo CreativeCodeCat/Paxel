@@ -78,8 +78,8 @@ A repository is a directory, or a web directory with the same layout:
 
 ```
 REPOS                              names of the repositories, one per line
-core/INDEX                         one line per package in the repository
-core/hello-2.12.1.pkg.list.tar.zst
+system/INDEX                         one line per package in the repository
+system/hello-2.12.1.pkg.list.tar.zst
 community/INDEX
 community/xmenu-2021.12.01.pkg.list.tar.zst
 ```
@@ -103,11 +103,11 @@ Recipes are grouped by repository: `pkgs/<repo>/<name>/PKGFILE`. Local files
 used by a recipe sit next to it.
 
 ```
-pkgs/core/hello/PKGFILE
-pkgs/core/linux/PKGFILE          and config.x86_64, a local source
+pkgs/system/hello/PKGFILE
+pkgs/system/linux/PKGFILE          and config.x86_64, a local source
 pkgs/extra/fastfetch/PKGFILE
 pkgs/community/anymeal/PKGFILE
-pkgs/multilib/steam/PKGFILE      and steam.sh, a local source
+pkgs/compat/steam/PKGFILE      and steam.sh, a local source
 ```
 
 A PKGFILE has one `[name]` section per package:

@@ -1,4 +1,4 @@
 /paxel
 *.o
 repo/
-pkgs/core/paxel/paxel-*.tar.gz
+pkgs/system/paxel/paxel-*.tar.gz
