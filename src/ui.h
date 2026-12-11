@@ -9,7 +9,7 @@ int ui_run(const char *label, const char *cwd, char *const argv[], const char *c
 int ui_is_live(void);
 
 /* Colour codes for output; empty strings when colour is off. */
-void ui_init(void);
+void ui_init(int no_color);   /* no_color: from the config file */
 extern const char *col_reset, *col_bold, *col_dim, *col_red;
 extern const char *col_green, *col_yellow, *col_blue, *col_cyan, *col_magenta;
 

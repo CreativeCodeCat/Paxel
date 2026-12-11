@@ -54,10 +54,13 @@ The repository location is needed. It is read from, in order:
 ```
 # ~/.config/paxel/paxel.conf
 repo = https://mirror.example.org/paxel
+no_color = true
 ```
 
-The value is a directory, or an `http(s)://` URL. `install` and `search` need
-it to be readable; `build` needs a local directory.
+`repo` is a directory, or an `http(s)://` URL. `install` and `search` need it
+to be readable; `build` needs a local directory.
+
+`no_color = true` turns colour off, the same as setting `NO_COLOR`.
 
 Other environment variables:
 

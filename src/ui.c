@@ -28,9 +28,9 @@ const char *col_magenta = "";
 /* progress bar: filled and empty cells */
 const char *col_bar_on = "", *col_bar_off = "";
 
-void ui_init(void)
+void ui_init(int no_color)
 {
-    if (getenv("NO_COLOR") || !isatty(STDOUT_FILENO))
+    if (no_color || getenv("NO_COLOR") || !isatty(STDOUT_FILENO))
         return;
     col_reset = "\033[0m";
     col_bold = "\033[1m";

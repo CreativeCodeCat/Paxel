@@ -77,11 +77,13 @@ static char *cfg_trim(char *s)
     return s;
 }
 
-/* Reads "repo = <directory or URL>" from $XDG_CONFIG_HOME/paxel/paxel.conf
- * (default ~/.config/paxel/paxel.conf). Lines are "key = value"; '#' starts a
- * comment. Returns 1 when repo is set, 0 when there is no file or no repo
- * line, -1 on error. */
-static int config_file_repo(char *out, size_t n)
+/* Reads $XDG_CONFIG_HOME/paxel/paxel.conf (default ~/.config/paxel/paxel.conf).
+ * Lines are "key = value"; '#' starts a comment. Keys:
+ *   repo = <directory or URL>
+ *   no_color = true | false
+ * Returns 1 when repo is set, 0 when there is no file or no repo line, -1 on
+ * error. *no_color is set only when no_color is given. */
+static int config_file_read(char *out, size_t n, int *no_color)
 {
     const char *xdg = getenv("XDG_CONFIG_HOME");
     const char *home = getenv("HOME");
@@ -132,6 +134,15 @@ static int config_file_repo(char *out, size_t n)
                 snprintf(out, n, "%s", val);
                 found = 1;
             }
+        } else if (!strcmp(key, "no_color")) {
+            if (!strcmp(val, "true") || !strcmp(val, "yes") || !strcmp(val, "on") || !strcmp(val, "1"))
+                *no_color = 1;
+            else if (!strcmp(val, "false") || !strcmp(val, "no") || !strcmp(val, "off") || !strcmp(val, "0"))
+                *no_color = 0;
+            else {
+                fprintf(stderr, "paxel: %s:%d: no_color must be true or false\n", path, lineno);
+                rc = -1;
+            }
         } else {
             fprintf(stderr, "paxel: %s:%d: unknown key '%s'\n", path, lineno, key);
             rc = -1;
@@ -141,16 +152,16 @@ static int config_file_repo(char *out, size_t n)
     return rc < 0 ? -1 : found;
 }
 
-static int config_load(struct config *c)
+static int config_load(struct config *c, int *no_color)
 {
+    char file_repo[PATH_MAX_LEN] = "";
+    int file_has_repo = config_file_read(file_repo, sizeof file_repo, no_color);
+    if (file_has_repo < 0)
+        return -1;
     /* PAXEL_REPO wins over the config file */
-    char file_repo[PATH_MAX_LEN];
     const char *repo = getenv("PAXEL_REPO");
     if (!repo || !*repo) {
-        int r = config_file_repo(file_repo, sizeof file_repo);
-        if (r < 0)
-            return -1;
-        if (r == 0) {
+        if (file_has_repo == 0) {
             fputs("paxel: no repository set: set PAXEL_REPO, or 'repo = ...' in "
                   "$XDG_CONFIG_HOME/paxel/paxel.conf\n", stderr);
             return -1;
@@ -1021,8 +1032,6 @@ int paxel_force = 0;
 
 int main(int argc, char **argv)
 {
-    ui_init();
-
     /* -v and -f may appear anywhere; remove them so the rest sees the usual argv */
     int kept = 1;
     for (int i = 1; i < argc; i++) {
@@ -1054,8 +1063,10 @@ int main(int argc, char **argv)
     }
 
     struct config c;
-    if (config_load(&c) < 0)
+    int no_color = 0;
+    if (config_load(&c, &no_color) < 0)
         return 1;
+    ui_init(no_color);
 
     if (!strcmp(cmd, "install") && argc == 3)
         return install_one(&c, argv[2], 0);
