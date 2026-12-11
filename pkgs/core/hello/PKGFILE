@@ -1,5 +1,6 @@
 [hello]
 version = 2.12.1
+desc = Prints a friendly greeting
 source = https://ftpmirror.gnu.org/hello/hello-2.12.1.tar.gz
 
 build {
