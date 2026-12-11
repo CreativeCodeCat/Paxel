@@ -1,18 +1,20 @@
-# coreutils, from the Arch PKGBUILD (9.12-3). The source is the GNU release
+# coreutils 9.12. The source is the GNU release
 # tarball, which includes the generated configure script, so the git checkout
-# and bootstrap steps of the PKGBUILD are not needed. The b2sum values in the
-# PKGBUILD were checked against these files.
+# and bootstrap steps are not needed. The b2sum values in the
+# packaging were checked against these files.
 #
-# Differences from the PKGBUILD:
+# Notes:
 #   - the release tarball is used instead of the git tag
 #   - the patch is kept next to this PKGFILE
 #   - the test suite (make check) is not run
-#   - no dependency checks: acl, attr, gmp, libcap and openssl must already be
-#     installed for the features that use them
+#   - depends and makedepends are the upstream build and runtime lists. paxel installs the names the
+#     repository has; the rest must already be on the system
 
 [coreutils]
 version = 9.12
 desc = The basic file, shell and text manipulation utilities of the GNU operating system
+depends = acl attr glibc gmp libcap openssl
+makedepends = git gperf python wget
 source = https://ftp.gnu.org/gnu/coreutils/coreutils-9.12.tar.gz sha256=14cbf5a4de0c7b7fa3b9fa7fada4c58b2defe33336aa8fd83d7622c5c4ebdc13
 source = 0001-env-printenv-only-quote-when-outputting-to-terminals.patch sha256=60df76f209ec6022c313d546370fb33045cd62179499c61bef3e3f2e4d82446e
 
@@ -32,7 +34,7 @@ build {
 package {
   make DESTDIR="$PAXEL_STAGE" install
 
-  # translations from the release tarball, as the PKGBUILD installs them
+  # translations from the release tarball
   cd po
   for mo in *.mo; do
     lang="${mo%.mo}"

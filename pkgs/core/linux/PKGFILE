@@ -1,10 +1,9 @@
-# Linux kernel, from the Arch PKGBUILD (7.3.8.arch1), single package only.
+# Linux kernel 7.3.8.arch1, single package only.
 #
-# Differences from the PKGBUILD:
+# Notes:
 #   - no split packages: headers and docs are not built
-#   - no dependency checks: the build tools must already be installed
-#     (bc, binutils, cpio, flex, bison, gettext, libelf, openssl, pahole,
-#      perl, python, tar, xz, zstd)
+#   - depends and makedepends are the upstream build and runtime lists. paxel installs the names the
+#     repository has; the rest must already be on the system
 #
 # The package installs usr/lib/modules/<release>/ (vmlinuz and modules), so
 # install it with PAXEL_PREFIX=/ as root, and remove it the same way.
@@ -12,6 +11,8 @@
 [linux]
 version = 7.3.8.arch1
 desc = The Linux kernel and modules
+depends = coreutils initramfs kmod binutils glibc libelf libgcc openssl pahole xxhash zlib zstd
+makedepends = bc binutils cpio gettext glibc libelf libgcc openssl pahole perl python rust rust-bindgen rust-src tar xxhash xz zlib zstd graphviz imagemagick python-sphinx python-yaml texlive-latexextra
 source = https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.8.tar.xz sha256=92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec
 source = https://github.com/archlinux/linux/releases/download/v7.3.8-arch1/linux-v7.3.8-arch1.patch.zst sha256=a0ec177eb3a93f03227724b7a509f2aa91f78ed25cbfa24f0758b0b8fc927133
 source = config.x86_64 sha256=8cd138e323903cbed284b44296e2c25905dc99eed8ecc85bf56fd5664e93b8fd
@@ -34,7 +35,10 @@ package {
   dest="$PAXEL_STAGE/usr/lib/modules/$kver"
   mkdir -p "$dest"
   install -m644 "$(make -s image_name)" "$dest/vmlinuz"
-  # DEPMOD=true skips depmod silently; a missing command prints a warning
+  # DEPMOD=true stops modules_install from running depmod. paxel has no install
+  # hook, so run it here: it writes modules.dep and the alias maps that modprobe
+  # needs into the staged tree.
   make -j"$(nproc)" INSTALL_MOD_PATH="$PAXEL_STAGE/usr" INSTALL_MOD_STRIP=1 DEPMOD=true modules_install
+  depmod -b "$PAXEL_STAGE/usr" "$kver"
   rm -f "$dest/build"
 }

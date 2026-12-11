@@ -1,11 +1,13 @@
-# fastfetch, from the PKGBUILD (2.72.0). Build deps must already be installed:
-# cmake, and the libraries that the PKGBUILD lists in makedepends that
-# fastfetch finds at configure time (yyjson, sqlite, zlib, wayland, ...).
+# fastfetch 2.72.0. depends and makedepends are the upstream lists. paxel installs
+# the names the repository has; the rest must already be
+# on the system, because fastfetch finds them at configure time.
 # The tests (check()) are not run.
 
 [fastfetch]
 version = 2.72.0
 desc = A feature-rich and performance oriented neofetch like system information tool
+depends = glibc yyjson
+makedepends = chafa cmake dbus dconf efl imagemagick libglvnd libva libvdpau libxcb libxrandr lua ocl-icd opencl-headers sqlite vulkan-headers vulkan-icd-loader wayland xfconf zlib
 source = https://github.com/fastfetch-cli/fastfetch/archive/refs/tags/2.72.0.tar.gz sha256=7d5964e7e91a2bc04725cf8fb7f4b0481d528e797dbf2ef60a095cc1b82123e7
 
 build {

@@ -1,18 +1,20 @@
-# Steam, from the Arch PKGBUILD (1.0.0.87-3). The sources are Valve's beta
-# archive; the sha512 and b2sum values in the PKGBUILD were checked against
+# Steam 1.0.0.87. The sources are Valve's beta
+# archive; the sha512 and b2sum values were checked against
 # these files.
 #
-# Differences from the PKGBUILD:
+# Notes:
 #   - one package: steam-devices (the udev rules) is installed by this package
 #     instead of as a split package
-#   - no dependency checks: the runtime libraries (including the lib32-* ones
-#     for multilib) and udev must already be installed
+#   - depends and makedepends are the upstream build and runtime lists. paxel installs the names the
+#     repository has; the rest must already be on the system
 #   - the optional packages (ntsync-autoload, polkit, xdg-desktop-portal-impl,
 #     xorg-fonts-misc) are not checked
 
 [steam]
 version = 1.0.0.87
 desc = Valve's digital software delivery system
+depends = bash coreutils curl dbus desktop-file-utils diffutils freetype2 gdk-pixbuf2 glibc hicolor-icon-theme libgcc libxcrypt libxcrypt-compat libxkbcommon-x11 lsb-release lsof nss python ttf-font usbutils vulkan-driver vulkan-icd-loader xdg-user-dirs xorg-xrandr xz zenity lib32-alsa-plugins lib32-fontconfig lib32-gcc-libs lib32-glibc lib32-libgl lib32-libgpg-error lib32-libnm lib32-libva lib32-libx11 lib32-libxcrypt lib32-libxcrypt-compat lib32-libxinerama lib32-libxss lib32-nss lib32-pipewire lib32-systemd lib32-vulkan-driver lib32-vulkan-icd-loader udev
+makedepends = git
 source = https://repo.steampowered.com/steam/archive/beta/steam_1.0.0.87.tar.gz sha256=649375d2f9377f8009aaf3e2ff09978041eb9114897d9c5a3886f1d82e27ba1f
 source = https://repo.steampowered.com/steam/archive/beta/steam_1.0.0.87.dsc sha256=39f27cb743899372b790be1601e748e9e2c5f3140e80b19723fc421d3081e3fb
 source = steam.sh sha256=8b7af08f22f285e6ab08c2a50e2df2433626365beeb52eca682777eaa1856bd4

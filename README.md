@@ -4,8 +4,7 @@ A small package manager written in C. Every external program is started with
 `fork`, `exec` and `wait`; `system()` is never used.
 
 paxel installs packages from a repository, and builds packages from upstream
-source using recipes in `pkgs/`. Recipes follow the layout of Arch's PKGBUILD
-files, in a simpler format described below.
+source using recipes in `pkgs/`. Recipes use a simple format described below.
 
 ## Build
 

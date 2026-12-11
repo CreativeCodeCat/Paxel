@@ -1,11 +1,11 @@
-# bash, from the Arch PKGBUILD (5.3.20-1), single package only.
+# bash 5.3.20, single package only.
 #
 # The source is the GNU release tarball. The 20 upstream patches are kept next
-# to this PKGFILE and applied in order, as the PKGBUILD does. The packaging
+# to this PKGFILE and applied in order. The packaging
 # files (dot.* and system.*) are also kept here. All of them were checked
-# against the b2sums in the PKGBUILD.
+# against their published b2sums.
 #
-# Differences from the PKGBUILD:
+# Notes:
 #   - the GPG signatures (.sig files) are not checked; sha256 is used instead
 #   - bash.install is run after install when PAXEL_PREFIX is /, with paxel's
 #     post_install or post_upgrade rule (see README); it adds bash to etc/shells.
