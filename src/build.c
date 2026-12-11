@@ -1,0 +1,563 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "paxel.h"
+
+#define PKGFILE_NAME "PKGFILE"
+#define MAX_SOURCES 32
+#define MAX_LINE 4096
+
+/* PKGFILE format (one [name] section per package):
+ *
+ *   [name]
+ *   version = 1.2.3
+ *   source = https://example.org/name-1.2.3.tar.gz sha256=<hex>   (sha256=SKIP to skip)
+ *   source = https://example.org/extra.patch
+ *
+ *   prepare {          optional, runs after sources are fetched
+ *     patch -Np1 < ../extra.patch
+ *   }
+ *   build {            optional
+ *     ./configure --prefix=/
+ *     make
+ *   }
+ *   package {          required; installs into $PAXEL_STAGE
+ *     make install DESTDIR="$PAXEL_STAGE"
+ *   }
+ *
+ * A source is a URL (http or https), or a path relative to the directory
+ * PKGFILE is read from. Local files are copied to the sources directory.
+ * Sources ending in .tar* are unpacked into the build directory with the
+ * top-level directory stripped; other files are copied there as they are.
+ * Blocks are run with `sh -e -c`, in the build directory, with these set:
+ *   PAXEL_SRC      build directory (current directory of the block)
+ *   PAXEL_STAGE    directory that becomes files/ in the package (absolute)
+ *   PAXEL_PREFIX   the install prefix paxel install will copy into
+ *   PAXEL_NAME     package name
+ *   PAXEL_VERSION  package version
+ * Lines starting with # outside blocks are comments. */
+
+struct source {
+    char url[PATH_MAX_LEN];   /* URL, or a path relative to the directory of PKGFILE */
+    char file[256];
+    char sha256[65];   /* empty when the source is not checked */
+    int is_local;      /* 1 when url is a local file, copied instead of downloaded */
+};
+
+struct recipe {
+    char version[128];
+    struct source sources[MAX_SOURCES];
+    int nsources;
+    char *prepare;     /* block text, NULL when absent */
+    char *build;
+    char *package;
+};
+
+#define JOIN(dst, a, b)                                                   \
+    do {                                                                  \
+        if (path_join((dst), (a), (b)) < 0) {                             \
+            fputs("paxel: path too long\n", stderr);                      \
+            return 1;                                                     \
+        }                                                                 \
+    } while (0)
+
+static char *trim(char *s)
+{
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+        s++;
+    size_t n = strlen(s);
+    while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r' || s[n - 1] == '\n'))
+        s[--n] = '\0';
+    return s;
+}
+
+static void free_recipe(struct recipe *r)
+{
+    free(r->prepare);
+    free(r->build);
+    free(r->package);
+    free(r);
+}
+
+static int append_text(char **buf, const char *line)
+{
+    size_t old = strlen(*buf), add = strlen(line);
+    char *n = realloc(*buf, old + add + 2);
+    if (!n)
+        return -1;
+    memcpy(n + old, line, add);
+    n[old + add] = '\n';
+    n[old + add + 1] = '\0';
+    *buf = n;
+    return 0;
+}
+
+static const char *url_basename(const char *url)
+{
+    const char *s = strrchr(url, '/');
+    return s ? s + 1 : url;
+}
+
+/* "url [sha256=<hex>|sha256=SKIP]" */
+static int parse_source(const char *pkgfile, int lineno, const char *val, struct source *s)
+{
+    char opt[128] = "", extra[2];
+    int n = sscanf(val, "%4095s %127s", s->url, opt);
+    if (n < 1) {
+        fprintf(stderr, "paxel: %s:%d: source needs a URL\n", pkgfile, lineno);
+        return -1;
+    }
+    if (sscanf(val, "%*s %*s %1s", extra) == 1) {
+        fprintf(stderr, "paxel: %s:%d: too many fields in source\n", pkgfile, lineno);
+        return -1;
+    }
+
+    s->sha256[0] = '\0';
+    if (opt[0]) {
+        if (strncmp(opt, "sha256=", 7) != 0) {
+            fprintf(stderr, "paxel: %s:%d: expected sha256=<hex> or sha256=SKIP\n", pkgfile, lineno);
+            return -1;
+        }
+        if (strcmp(opt + 7, "SKIP") != 0) {
+            if (strlen(opt + 7) != 64) {
+                fprintf(stderr, "paxel: %s:%d: sha256 must be 64 hex digits\n", pkgfile, lineno);
+                return -1;
+            }
+            snprintf(s->sha256, sizeof s->sha256, "%s", opt + 7);
+        }
+    }
+
+    s->is_local = !repo_is_url(s->url);
+
+    const char *file = url_basename(s->url);
+    if (!valid_name(file)) {
+        fprintf(stderr, "paxel: %s:%d: cannot derive a file name from '%s'\n",
+                pkgfile, lineno, s->url);
+        return -1;
+    }
+    snprintf(s->file, sizeof s->file, "%s", file);
+    return 0;
+}
+
+/* Reads the [name] section of pkgfile into r. */
+static int load_recipe(const char *pkgfile, const char *name, struct recipe *r)
+{
+    FILE *f = fopen(pkgfile, "r");
+    if (!f) {
+        fprintf(stderr, "paxel: cannot open %s: %s\n", pkgfile, strerror(errno));
+        return -1;
+    }
+
+    char line[MAX_LINE];
+    int lineno = 0, in_section = 0, found = 0, rc = 0;
+    char **block = NULL;
+
+    while (rc == 0 && fgets(line, sizeof line, f)) {
+        lineno++;
+        size_t len = strlen(line);
+        if (len && line[len - 1] != '\n' && !feof(f)) {
+            fprintf(stderr, "paxel: %s:%d: line too long\n", pkgfile, lineno);
+            rc = -1;
+            break;
+        }
+        line[strcspn(line, "\n")] = '\0';
+
+        /* inside a block: keep the text as written, until a lone "}" */
+        if (block) {
+            char probe[MAX_LINE];
+            snprintf(probe, sizeof probe, "%s", line);
+            if (!strcmp(trim(probe), "}")) {
+                block = NULL;
+                continue;
+            }
+            if (append_text(block, line) < 0) {
+                fputs("paxel: out of memory\n", stderr);
+                rc = -1;
+            }
+            continue;
+        }
+
+        char *s = trim(line);
+        if (!*s || *s == '#')
+            continue;
+
+        if (*s == '[') {
+            char *end = strchr(s, ']');
+            if (!end || trim(end + 1)[0] != '\0') {
+                fprintf(stderr, "paxel: %s:%d: malformed section header\n", pkgfile, lineno);
+                rc = -1;
+                break;
+            }
+            *end = '\0';
+            in_section = strcmp(trim(s + 1), name) == 0;
+            found |= in_section;
+            continue;
+        }
+        if (!in_section)
+            continue;
+
+        /* block opening: "prepare {", "build {" or "package {" */
+        size_t slen = strlen(s);
+        if (slen && s[slen - 1] == '{') {
+            s[slen - 1] = '\0';
+            char *key = trim(s);
+            char **slot = NULL;
+            if (!strcmp(key, "prepare"))
+                slot = &r->prepare;
+            else if (!strcmp(key, "build"))
+                slot = &r->build;
+            else if (!strcmp(key, "package"))
+                slot = &r->package;
+            if (!slot) {
+                fprintf(stderr, "paxel: %s:%d: unknown block '%s'\n", pkgfile, lineno, key);
+                rc = -1;
+                break;
+            }
+            if (*slot) {
+                fprintf(stderr, "paxel: %s:%d: duplicate '%s' block\n", pkgfile, lineno, key);
+                rc = -1;
+                break;
+            }
+            *slot = strdup("");
+            if (!*slot) {
+                rc = -1;
+                break;
+            }
+            block = slot;
+            continue;
+        }
+
+        char *eq = strchr(s, '=');
+        if (!eq) {
+            fprintf(stderr, "paxel: %s:%d: expected 'key = value' or 'block {'\n", pkgfile, lineno);
+            rc = -1;
+            break;
+        }
+        *eq = '\0';
+        char *key = trim(s);
+        char *val = trim(eq + 1);
+
+        if (!strcmp(key, "version")) {
+            if (strlen(val) >= sizeof r->version || !valid_name(val)) {
+                fprintf(stderr, "paxel: %s:%d: invalid version '%s'\n", pkgfile, lineno, val);
+                rc = -1;
+            } else {
+                strcpy(r->version, val);
+            }
+        } else if (!strcmp(key, "source")) {
+            if (r->nsources >= MAX_SOURCES) {
+                fprintf(stderr, "paxel: %s:%d: more than %d sources\n", pkgfile, lineno, MAX_SOURCES);
+                rc = -1;
+            } else if (parse_source(pkgfile, lineno, val, &r->sources[r->nsources]) == 0) {
+                r->nsources++;
+            } else {
+                rc = -1;
+            }
+        } else {
+            fprintf(stderr, "paxel: %s:%d: unknown key '%s'\n", pkgfile, lineno, key);
+            rc = -1;
+        }
+    }
+    fclose(f);
+
+    if (rc == 0 && block) {
+        fprintf(stderr, "paxel: %s: unterminated block (missing '}')\n", pkgfile);
+        rc = -1;
+    }
+    if (rc == 0 && !found) {
+        fprintf(stderr, "paxel: no [%s] section in %s\n", name, pkgfile);
+        rc = -1;
+    }
+    if (rc == 0 && !r->version[0]) {
+        fprintf(stderr, "paxel: [%s] in %s needs a 'version'\n", name, pkgfile);
+        rc = -1;
+    }
+    if (rc == 0 && !r->package) {
+        fprintf(stderr, "paxel: [%s] in %s needs a 'package { }' block\n", name, pkgfile);
+        rc = -1;
+    }
+    return rc;
+}
+
+static int rm_tree(const char *path)
+{
+    char *argv[] = {"rm", "-rf", (char *)path, NULL};
+    return run_cmd(NULL, argv, NULL);
+}
+
+/* out must hold at least 65 bytes */
+static int read_hash(const char *path, char *out)
+{
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return -1;
+    int ok = fscanf(f, "%64s", out) == 1 && strlen(out) == 64;
+    fclose(f);
+    return ok ? 0 : -1;
+}
+
+/* Replace the INDEX line for name+version (if any) and append the new one.
+ * Other lines and comments are kept as they are. */
+static int update_index(const char *index_path, const char *name, const char *version,
+                        const char *sha256, const char *file)
+{
+    char tmp[PATH_MAX_LEN];
+    if (snprintf(tmp, sizeof tmp, "%s.tmp", index_path) >= (int)sizeof tmp)
+        return -1;
+
+    FILE *in = fopen(index_path, "r");
+    FILE *out = fopen(tmp, "w");
+    if (!out) {
+        fprintf(stderr, "paxel: %s: %s\n", tmp, strerror(errno));
+        if (in)
+            fclose(in);
+        return -1;
+    }
+
+    if (!in)
+        fputs("# name version sha256 file\n", out);
+    else {
+        char line[512];
+        while (fgets(line, sizeof line, in)) {
+            char n[128], v[128];
+            if (line[0] != '#' && sscanf(line, "%127s %127s", n, v) == 2 &&
+                strcmp(n, name) == 0 && strcmp(v, version) == 0)
+                continue;
+            fputs(line, out);
+            size_t len = strlen(line);
+            if (len && line[len - 1] != '\n')
+                fputc('\n', out);
+        }
+        fclose(in);
+    }
+
+    fprintf(out, "%s %s %s %s\n", name, version, sha256, file);
+    if (fclose(out) != 0)
+        return -1;
+    return rename(tmp, index_path);
+}
+
+/* Turns path into an absolute path (based on the current directory). */
+static int absolute_path(const char *in, char *out, size_t n)
+{
+    if (in[0] == '/')
+        return snprintf(out, n, "%s", in) < (int)n ? 0 : -1;
+
+    char cwd[PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd))
+        return -1;
+    return snprintf(out, n, "%s/%s", cwd, in) < (int)n ? 0 : -1;
+}
+
+static int is_tarball(const char *file)
+{
+    return strstr(file, ".tar") != NULL || strstr(file, ".tgz") != NULL;
+}
+
+/* Runs one block with sh -e -c, in src/, with the PAXEL_* variables set.
+ * Output goes to log_path; on failure the end of the log is shown. With -v
+ * the output is shown live instead. Prints its own error message. */
+static int run_block(const char *label, const char *body, const struct config *c,
+                     const char *name, const char *version, const char *src,
+                     const char *stage, const char *log_path)
+{
+    char abs_src[PATH_MAX_LEN];
+    if (absolute_path(src, abs_src, sizeof abs_src) < 0)
+        return -1;
+
+    char e_src[PATH_MAX_LEN + 16], e_stage[PATH_MAX_LEN + 16], e_prefix[PATH_MAX_LEN + 16];
+    char e_name[256 + 16], e_version[128 + 16], e_cflags[2 * PATH_MAX_LEN + 96];
+    snprintf(e_src, sizeof e_src, "PAXEL_SRC=%s", src);
+    snprintf(e_stage, sizeof e_stage, "PAXEL_STAGE=%s", stage);
+    snprintf(e_prefix, sizeof e_prefix, "PAXEL_PREFIX=%s", c->prefix);
+    snprintf(e_name, sizeof e_name, "PAXEL_NAME=%s", name);
+    snprintf(e_version, sizeof e_version, "PAXEL_VERSION=%s", version);
+    /* Reproducible builds: the build directory is written into debug info,
+     * so map it to a fixed path and pin the timestamps. */
+    snprintf(e_cflags, sizeof e_cflags, "CFLAGS=-O2 -g -ffile-prefix-map=%s=/paxel/src",
+             abs_src);
+
+    const char *envs[] = {e_src, e_stage, e_prefix, e_name, e_version,
+                          e_cflags, "SOURCE_DATE_EPOCH=0", NULL};
+    char *argv[] = {"sh", "-e", "-c", (char *)body, NULL};
+
+    return ui_run(label, src, argv, envs, log_path, NULL, -1) < 0 ? -1 : 0;
+}
+
+static int build_package(const struct config *c, const char *name, struct recipe *r)
+{
+    char pkg_file[256], base_name[256];
+    if (snprintf(pkg_file, sizeof pkg_file, "%s-%s.pkg.list.tar.zst", name, r->version) >= (int)sizeof pkg_file ||
+        snprintf(base_name, sizeof base_name, "%s-%s", name, r->version) >= (int)sizeof base_name)
+        return 1;
+
+    char build_root[PATH_MAX_LEN], base[PATH_MAX_LEN], src[PATH_MAX_LEN];
+    char dest[PATH_MAX_LEN], files[PATH_MAX_LEN], hashfile[PATH_MAX_LEN];
+    char pkg_path[PATH_MAX_LEN], index[PATH_MAX_LEN], abs_files[PATH_MAX_LEN];
+
+    JOIN(build_root, c->root, "build");
+    JOIN(base, build_root, base_name);
+    JOIN(src, base, "src");
+    JOIN(dest, base, "dest");
+    JOIN(files, dest, "files");
+    JOIN(hashfile, base, "sha256");
+    JOIN(pkg_path, c->repo, pkg_file);
+    JOIN(index, c->repo, "INDEX");
+
+    if (mkdir_p(c->cache, 0755) < 0 || mkdir_p(build_root, 0755) < 0) {
+        fprintf(stderr, "paxel: cannot create directories under %s: %s\n", c->root, strerror(errno));
+        return 1;
+    }
+
+    /* 1. fresh build tree */
+    rm_tree(base);
+    if (mkdir_p(src, 0755) < 0 || mkdir_p(files, 0755) < 0) {
+        fprintf(stderr, "paxel: cannot create %s: %s\n", base, strerror(errno));
+        return 1;
+    }
+    if (absolute_path(files, abs_files, sizeof abs_files) < 0) {
+        fputs("paxel: cannot make staging path absolute\n", stderr);
+        return 1;
+    }
+
+    /* Steps shown as [n/total]: one per source, one per block, then pack. */
+    int total = r->nsources + (r->prepare ? 1 : 0) + (r->build ? 1 : 0) + 1 + 1;
+    int step = 0;
+    char label[400];
+
+    /* 2. sources: fetch (cached), verify, then unpack or copy into src/.
+     *    Upstream sources live in <root>/sources, apart from <root>/cache, which
+     *    holds repository INDEX and package files. The same file name in both
+     *    would otherwise overwrite each other. */
+    char sources_dir[PATH_MAX_LEN];
+    JOIN(sources_dir, c->root, "sources");
+    if (mkdir_p(sources_dir, 0755) < 0) {
+        fprintf(stderr, "paxel: cannot create %s: %s\n", sources_dir, strerror(errno));
+        return 1;
+    }
+    for (int i = 0; i < r->nsources; i++) {
+        struct source *s = &r->sources[i];
+        char cache_file[PATH_MAX_LEN], dst[PATH_MAX_LEN];
+        JOIN(cache_file, sources_dir, s->file);
+        JOIN(dst, src, s->file);
+        step++;
+
+        if (s->is_local) {
+            /* local file: always copied, so edits to it are picked up */
+            snprintf(label, sizeof label, "[%d/%d] copy %s", step, total, s->file);
+            char *cp_local[] = {"cp", "-f", s->url, cache_file, NULL};
+            if (run_cmd(NULL, cp_local, NULL) < 0) {
+                printf("%s\xe2\x9c\x97%s %s\n", col_red, col_reset, label); /* ✗ */
+                fprintf(stderr, "%spaxel:%s cannot copy local source %s\n", col_red, col_reset, s->url);
+                return 1;
+            }
+            printf("%s\xe2\x9c\x93%s %s\n", col_green, col_reset, label);   /* ✓ */
+        } else if (!file_exists(cache_file)) {
+            snprintf(label, sizeof label, "[%d/%d] fetch %s", step, total, s->file);
+            if (fetch_url_labeled(s->url, cache_file, label) < 0) {
+                unlink(cache_file);
+                return 1;
+            }
+        } else {
+            printf("%s\xe2\x9c\x93%s [%d/%d] cached %s\n", col_green, col_reset, step, total, s->file);   /* ✓ */
+        }
+
+        if (s->sha256[0] && verify_sha256(cache_file, s->sha256) < 0) {
+            fprintf(stderr, "paxel: checksum mismatch for %s\n", s->file);
+            unlink(cache_file);
+            return 1;
+        }
+
+        if (is_tarball(s->file)) {
+            char *tar_x[] = {"tar", "-xf", cache_file, "--strip-components=1", "-C", src, NULL};
+            if (run_cmd(NULL, tar_x, NULL) < 0) {
+                fprintf(stderr, "paxel: extracting %s failed\n", s->file);
+                return 1;
+            }
+        } else {
+            char *cp[] = {"cp", "-f", cache_file, dst, NULL};
+            if (run_cmd(NULL, cp, NULL) < 0) {
+                fprintf(stderr, "paxel: copying %s failed\n", s->file);
+                return 1;
+            }
+        }
+    }
+
+    /* 3. blocks, in order. A failing block stops the build. */
+    char log_path[PATH_MAX_LEN];
+    if (r->prepare) {
+        JOIN(log_path, base, "prepare.log");
+        snprintf(label, sizeof label, "[%d/%d] prepare %s %s", ++step, total, name, r->version);
+        if (run_block(label, r->prepare, c, name, r->version, src, abs_files, log_path) < 0)
+            return 1;
+    }
+    if (r->build) {
+        JOIN(log_path, base, "build.log");
+        snprintf(label, sizeof label, "[%d/%d] build %s %s", ++step, total, name, r->version);
+        if (run_block(label, r->build, c, name, r->version, src, abs_files, log_path) < 0)
+            return 1;
+    }
+    JOIN(log_path, base, "package.log");
+    snprintf(label, sizeof label, "[%d/%d] package %s %s", ++step, total, name, r->version);
+    if (run_block(label, r->package, c, name, r->version, src, abs_files, log_path) < 0)
+        return 1;
+
+    /* 4. pack dest/files/ as <name>-<version>.pkg.list.tar.zst. The archive root
+     *    is files/, which is what paxel install expects. */
+    JOIN(log_path, base, "pack.log");
+    snprintf(label, sizeof label, "[%d/%d] pack %s", ++step, total, pkg_file);
+    /* Fixed order, timestamps and owners, so the same build always produces
+     * the same archive and checksum. zstd writes no file name or time. */
+    char *tar_c[] = {"tar", "--sort=name", "--mtime=@0", "--owner=0", "--group=0",
+                     "--numeric-owner", "--zstd", "-cf", pkg_path, "-C", dest, "files", NULL};
+    if (ui_run(label, NULL, tar_c, NULL, log_path, NULL, -1) < 0)
+        return 1;
+
+    /* 5. checksum and index entry */
+    char *sha_argv[] = {"sha256sum", pkg_path, NULL};
+    char sha[65];
+    if (run_cmd_io(NULL, sha_argv, NULL, hashfile) < 0 || read_hash(hashfile, sha) < 0) {
+        fputs("paxel: could not compute checksum\n", stderr);
+        return 1;
+    }
+    if (update_index(index, name, r->version, sha, pkg_file) < 0) {
+        fputs("paxel: could not update INDEX\n", stderr);
+        return 1;
+    }
+
+    printf("%s\xe2\x9c\x93 built%s %s %s %s->%s %s\n", col_green, col_reset, name, r->version,
+           col_dim, col_reset, pkg_path);   /* ✓ */
+    printf("  %ssha256 %s%s\n", col_dim, sha, col_reset);
+    return 0;
+}
+
+int cmd_build(const struct config *c, const char *name)
+{
+    if (!valid_name(name)) {
+        fprintf(stderr, "paxel: bad package name '%s'\n", name);
+        return 1;
+    }
+    if (repo_is_url(c->repo)) {
+        fputs("paxel: build writes into the repository, so PAXEL_REPO must be a local directory\n",
+              stderr);
+        return 1;
+    }
+
+    struct recipe *r = calloc(1, sizeof *r);
+    if (!r) {
+        fputs("paxel: out of memory\n", stderr);
+        return 1;
+    }
+    int rc = 1;
+    if (load_recipe(PKGFILE_NAME, name, r) == 0)
+        rc = build_package(c, name, r);
+    free_recipe(r);
+    return rc;
+}
