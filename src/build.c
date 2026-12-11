@@ -26,6 +26,7 @@
  *   version = 1.2.3
  *   source = https://example.org/name-1.2.3.tar.gz sha256=<hex>   (sha256=SKIP to skip)
  *   source = https://example.org/extra.patch
+ *   desc = one line          optional; shown by paxel search
  *   depends = libfoo libbar    names of packages this one needs; paxel install
  *                              installs those that the repository has
  *
@@ -66,6 +67,7 @@ struct recipe {
     char *prepare;     /* block text, NULL when absent */
     char *build;
     char *package;
+    char desc[256];               /* one-line description, from "desc = ..." */
     char *depends[MAX_DEPENDS];   /* package names, from "depends = ..." */
     int ndepends;
 };
@@ -291,6 +293,14 @@ static int load_recipe(const char *pkgfile, const char *name, struct recipe *r)
             } else {
                 rc = -1;
             }
+        } else if (!strcmp(key, "desc")) {
+            if (strlen(val) >= sizeof r->desc) {
+                fprintf(stderr, "paxel: %s:%d: desc is longer than %zu characters\n",
+                        pkgfile, lineno, sizeof r->desc - 1);
+                rc = -1;
+            } else {
+                snprintf(r->desc, sizeof r->desc, "%s", val);
+            }
         } else if (!strcmp(key, "depends")) {
             char copy[MAX_LINE], *save = NULL;
             snprintf(copy, sizeof copy, "%s", val);
@@ -355,7 +365,7 @@ static int read_hash(const char *path, char *out)
 /* Replace the INDEX line for name+version (if any) and append the new one.
  * Other lines and comments are kept as they are. */
 static int update_index(const char *index_path, const char *name, const char *version,
-                        const char *sha256, const char *file)
+                        const char *sha256, const char *file, const char *desc)
 {
     char tmp[PATH_MAX_LEN];
     if (snprintf(tmp, sizeof tmp, "%s.tmp", index_path) >= (int)sizeof tmp)
@@ -371,7 +381,7 @@ static int update_index(const char *index_path, const char *name, const char *ve
     }
 
     if (!in)
-        fputs("# name version sha256 file\n", out);
+        fputs("# name version sha256 file [description]\n", out);
     else {
         char line[512];
         while (fgets(line, sizeof line, in)) {
@@ -387,7 +397,7 @@ static int update_index(const char *index_path, const char *name, const char *ve
         fclose(in);
     }
 
-    fprintf(out, "%s %s %s %s\n", name, version, sha256, file);
+    fprintf(out, "%s %s %s %s%s%s\n", name, version, sha256, file, desc[0] ? " " : "", desc);
     if (fclose(out) != 0)
         return -1;
     return rename(tmp, index_path);
@@ -627,7 +637,7 @@ static int build_package(const struct config *c, const char *name, const char *r
     }
     if (repos_add(c, repo) < 0)
         return 1;
-    if (update_index(index, name, r->version, sha, pkg_file) < 0) {
+    if (update_index(index, name, r->version, sha, pkg_file, r->desc) < 0) {
         fputs("paxel: could not update INDEX\n", stderr);
         return 1;
     }

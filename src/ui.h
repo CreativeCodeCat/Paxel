@@ -11,6 +11,6 @@ int ui_is_live(void);
 /* Colour codes for output; empty strings when colour is off. */
 void ui_init(void);
 extern const char *col_reset, *col_bold, *col_dim, *col_red;
-extern const char *col_green, *col_yellow, *col_blue, *col_cyan;
+extern const char *col_green, *col_yellow, *col_blue, *col_cyan, *col_magenta;
 
 #endif

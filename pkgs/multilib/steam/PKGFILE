@@ -12,6 +12,7 @@
 
 [steam]
 version = 1.0.0.87
+desc = Valve's digital software delivery system
 source = https://repo.steampowered.com/steam/archive/beta/steam_1.0.0.87.tar.gz sha256=649375d2f9377f8009aaf3e2ff09978041eb9114897d9c5a3886f1d82e27ba1f
 source = https://repo.steampowered.com/steam/archive/beta/steam_1.0.0.87.dsc sha256=39f27cb743899372b790be1601e748e9e2c5f3140e80b19723fc421d3081e3fb
 source = steam.sh sha256=8b7af08f22f285e6ab08c2a50e2df2433626365beeb52eca682777eaa1856bd4

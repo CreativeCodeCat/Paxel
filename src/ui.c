@@ -24,6 +24,7 @@
 /* Colour codes. All empty unless ui_init() finds a terminal. */
 const char *col_reset = "", *col_bold = "", *col_dim = "", *col_red = "";
 const char *col_green = "", *col_yellow = "", *col_blue = "", *col_cyan = "";
+const char *col_magenta = "";
 /* progress bar: filled and empty cells */
 const char *col_bar_on = "", *col_bar_off = "";
 
@@ -39,6 +40,7 @@ void ui_init(void)
     col_yellow = "\033[33m";
     col_blue = "\033[34m";
     col_cyan = "\033[36m";
+    col_magenta = "\033[35m";
     col_bar_on = "\033[96m";   /* bright cyan: filled */
     col_bar_off = "\033[90m";  /* grey: empty */
 }

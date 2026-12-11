@@ -615,6 +615,21 @@ static int contains_ci(const char *hay, const char *needle)
     return n == 0;
 }
 
+/* The description: whatever follows the four INDEX fields (may be empty). */
+static const char *index_desc(const char *line)
+{
+    const char *p = line;
+    for (int i = 0; i < 4; i++) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r')
+            p++;
+    }
+    while (*p == ' ' || *p == '\t')
+        p++;
+    return p;
+}
+
 static int cmd_search(const struct config *c, const char *text)
 {
     if (ensure_dirs(c) < 0)
@@ -661,8 +676,19 @@ static int cmd_search(const struct config *c, const char *text)
                     snprintf(status, sizeof status, "%sinstalled: %s%s", col_yellow, installed, col_reset);
             }
 
-            printf("%s%-20s%s %-12s %s%-10s%s %s\n", col_bold, name, col_reset, version,
-                   col_dim, names[i], col_reset, status);
+            char desc[256];
+            snprintf(desc, sizeof desc, "%.255s", index_desc(line));
+            desc[strcspn(desc, "\r\n")] = '\0';
+
+            /* extra/fastfetch 2.72.0 installed
+             *     description */
+            printf("%s%s%s/%s%s%s%s %s%s%s", col_bold, col_magenta, names[i], col_reset,
+                   col_bold, name, col_reset, col_green, version, col_reset);
+            if (status[0])
+                printf(" %s", status);
+            putchar('\n');
+            if (desc[0])
+                printf("    %s\n", desc);
             found++;
         }
         fclose(f);
