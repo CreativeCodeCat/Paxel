@@ -5,10 +5,20 @@
 #define PATH_MAX_LEN 4096
 
 #define PAXEL_MAX_ENABLED 32
+#define PAXEL_MAX_SOURCES 16
+
+/* A repository with its own location, from "source = name = location" in
+ * paxel.conf. Its INDEX and archives sit directly in location. */
+struct source_def {
+    char name[128];
+    char location[PATH_MAX_LEN];
+};
 
 struct config {
-    int nenabled;                           /* 0: every repository in REPOS is used */
+    int nenabled;                           /* 0: every repository is used         */
     char enabled[PAXEL_MAX_ENABLED][128];   /* from "enabled = ..." in paxel.conf   */
+    int nsources;
+    struct source_def sources[PAXEL_MAX_SOURCES];
     char repo[PATH_MAX_LEN];     /* repository directory or http(s):// base URL */
     char prefix[PATH_MAX_LEN];   /* where package files are installed           */
     char root[PATH_MAX_LEN];     /* state directory                             */

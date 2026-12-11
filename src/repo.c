@@ -83,14 +83,28 @@ static int is_sha256(const char *s)
     return 1;
 }
 
+int repo_locate(const struct config *c, const char *rel, char *out, int *is_url)
+{
+    for (int i = 0; i < c->nsources; i++) {
+        size_t len = strlen(c->sources[i].name);
+        if (strncmp(rel, c->sources[i].name, len) == 0 && rel[len] == '/' && rel[len + 1] != '\0') {
+            *is_url = repo_is_url(c->sources[i].location);
+            return path_join(out, c->sources[i].location, rel + len + 1) < 0 ? -1 : 0;
+        }
+    }
+    *is_url = repo_is_url(c->repo);
+    return path_join(out, c->repo, rel) < 0 ? -1 : 0;
+}
+
 /* Fetch <repo>/<file> into dest, either with curl (URL) or cp (directory). */
 int repo_fetch(const struct config *c, const char *file, const char *dest)
 {
     char src[PATH_MAX_LEN];
-    if (snprintf(src, sizeof src, "%s/%s", c->repo, file) >= (int)sizeof src)
+    int is_url;
+    if (repo_locate(c, file, src, &is_url) < 0)
         return -1;
 
-    if (repo_is_url(c->repo))
+    if (is_url)
         return fetch_url(src, dest);
 
     char *argv[] = {"cp", "-f", src, (char *)dest, NULL};

@@ -51,21 +51,24 @@ Output is coloured when stdout is a terminal. Set `NO_COLOR` to turn colour off.
 The repository location is needed. It is read from, in order:
 
 1. the `PAXEL_REPO` environment variable, and
-2. `repo = ...` in `$XDG_CONFIG_HOME/paxel/paxel.conf`
+2. `mirror = ...` in `$XDG_CONFIG_HOME/paxel/paxel.conf`
    (default `~/.config/paxel/paxel.conf`).
 
 ```
 # ~/.config/paxel/paxel.conf
 [core]
-repo = https://mirror.example.org/paxel
+mirror = https://mirror.example.org/paxel
 no_color = true
 
 [repos]
 enabled = sprite powerup
+source = mylocal = /home/wayne/my-repo
 ```
 
-`repo` is a directory, or an `http(s)://` URL. `install` and `search` need it
-to be readable; `build` needs a local directory.
+`mirror` is a directory, or an `http(s)://` URL. `install` and `search` need it
+to be readable; `build` needs a local directory. `mirror` can be left out when
+`[repos]` has `source` lines: then only those sources are used, and `build` is
+not available until `mirror` is set again.
 
 `no_color = true` turns colour off, the same as setting `NO_COLOR`.
 
@@ -73,6 +76,11 @@ to be readable; `build` needs a local directory.
 repositories named there (spaces or commas; repeat the line to add more). Without
 it, every repository in `REPOS` is used. A name that `REPOS` does not list is an
 error. `build` is not limited by it.
+
+`source = name = location` adds a repository with its own location, such as a
+local directory or another URL. Its `INDEX` and archives sit directly in
+`location`. Sources are added to the repositories from `REPOS`; a source with the
+same name as one in `REPOS` replaces it. Repeat the line to add more sources.
 
 Other environment variables:
 

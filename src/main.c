@@ -34,7 +34,7 @@
     "\n"                                                                  \
     "environment:\n"                                                      \
     "  PAXEL_REPO     repository directory or http(s):// URL (required, or set\n" \
-    "                 'repo = ...' in $XDG_CONFIG_HOME/paxel/paxel.conf)\n"    \
+    "                 'mirror = ...' in $XDG_CONFIG_HOME/paxel/paxel.conf)\n"    \
     "  PAXEL_PREFIX   install prefix (default: $HOME/.local)\n"            \
     "  PAXEL_ROOT     state directory (default: $HOME/.paxel)\n"
 
@@ -80,7 +80,7 @@ static char *cfg_trim(char *s)
 
 /* Reads $XDG_CONFIG_HOME/paxel/paxel.conf (default ~/.config/paxel/paxel.conf).
  * Lines are "key = value"; '#' starts a comment. Sections:
- *   [core]   repo = <directory or URL>, no_color = true | false
+ *   [core]   mirror = <directory or URL>, no_color = true | false
  *   [repos]  enabled = <repository names, separated by spaces or commas>
  * Returns 1 when repo is set, 0 when there is no file or no repo line, -1 on
  * error. *no_color is set only when no_color is given, and c->enabled is
@@ -147,15 +147,16 @@ static int config_file_read(char *out, size_t n, int *no_color, struct config *c
         }
         *eq = '\0';
         char *key = cfg_trim(s), *val = cfg_trim(eq + 1);
-        if (!strcmp(key, "repo") || !strcmp(key, "no_color") || !strcmp(key, "enabled")) {
-            const char *need = strcmp(key, "enabled") == 0 ? "repos" : "core";
+        if (!strcmp(key, "mirror") || !strcmp(key, "no_color") || !strcmp(key, "enabled") ||
+            !strcmp(key, "source")) {
+            const char *need = (!strcmp(key, "enabled") || !strcmp(key, "source")) ? "repos" : "core";
             if (strcmp(section, need) != 0) {
                 fprintf(stderr, "paxel: %s:%d: '%s' belongs in [%s]\n", path, lineno, key, need);
                 rc = -1;
                 continue;
             }
         }
-        if (!strcmp(key, "repo")) {
+        if (!strcmp(key, "mirror")) {
             if (!*val || strlen(val) >= n) {
                 fprintf(stderr, "paxel: %s:%d: bad repo value\n", path, lineno);
                 rc = -1;
@@ -193,6 +194,33 @@ static int config_file_read(char *out, size_t n, int *no_color, struct config *c
                 fprintf(stderr, "paxel: %s:%d: no_color must be true or false\n", path, lineno);
                 rc = -1;
             }
+        } else if (!strcmp(key, "source")) {
+            char *eqs = strchr(val, '=');
+            char *sname = eqs ? cfg_trim(val) : val;
+            if (eqs) {
+                *eqs = '\0';
+                sname = cfg_trim(val);
+            }
+            char *sloc = eqs ? cfg_trim(eqs + 1) : "";
+            if (!eqs || !valid_name(sname) || !*sloc || strlen(sloc) >= PATH_MAX_LEN) {
+                fprintf(stderr, "paxel: %s:%d: source needs 'name = location'\n", path, lineno);
+                rc = -1;
+                continue;
+            }
+            int dup = 0;
+            for (int i = 0; i < c->nsources; i++)
+                dup = dup || strcmp(c->sources[i].name, sname) == 0;
+            if (dup) {
+                fprintf(stderr, "paxel: %s:%d: source '%s' is given twice\n", path, lineno, sname);
+                rc = -1;
+            } else if (c->nsources >= PAXEL_MAX_SOURCES) {
+                fprintf(stderr, "paxel: %s:%d: more than %d sources\n", path, lineno, PAXEL_MAX_SOURCES);
+                rc = -1;
+            } else {
+                snprintf(c->sources[c->nsources].name, sizeof c->sources[0].name, "%s", sname);
+                snprintf(c->sources[c->nsources].location, sizeof c->sources[0].location, "%s", sloc);
+                c->nsources++;
+            }
         } else {
             fprintf(stderr, "paxel: %s:%d: unknown key '%s'\n", path, lineno, key);
             rc = -1;
@@ -213,11 +241,16 @@ static int config_load(struct config *c, int *no_color)
     const char *repo = getenv("PAXEL_REPO");
     if (!repo || !*repo) {
         if (file_has_repo == 0) {
-            fputs("paxel: no repository set: set PAXEL_REPO, or 'repo = ...' in "
-                  "$XDG_CONFIG_HOME/paxel/paxel.conf\n", stderr);
-            return -1;
+            if (c->nsources == 0) {
+                fputs("paxel: no repository set: set PAXEL_REPO, or 'mirror = ...' or a "
+                      "'source = ...' in $XDG_CONFIG_HOME/paxel/paxel.conf\n", stderr);
+                return -1;
+            }
+            /* sources only: the main repository is off, so REPOS is not read */
+            repo = "";
+        } else {
+            repo = file_repo;
         }
-        repo = file_repo;
     }
     if (snprintf(c->repo, sizeof c->repo, "%s", repo) >= (int)sizeof c->repo) {
         fputs("paxel: PAXEL_REPO is too long\n", stderr);
@@ -360,17 +393,15 @@ static int download_archive(const struct config *c, const char *name, const char
 {
     char label[300];
     snprintf(label, sizeof label, "fetch %s %s", name, version);
-    if (repo_is_url(c->repo)) {
-        char url[PATH_MAX_LEN];
-        if (path_join(url, c->repo, rel) < 0) {
-            fputs("paxel: path too long\n", stderr);
-            return -1;
-        }
-        return fetch_url_labeled(url, archive, label);
-    }
     char src[PATH_MAX_LEN], log_file[PATH_MAX_LEN];
-    if (path_join(src, c->repo, rel) < 0 ||
-        snprintf(log_file, sizeof log_file, "%s/%s.fetch.log", c->staging, name) >=
+    int is_url;
+    if (repo_locate(c, rel, src, &is_url) < 0) {
+        fputs("paxel: path too long\n", stderr);
+        return -1;
+    }
+    if (is_url)
+        return fetch_url_labeled(src, archive, label);
+    if (snprintf(log_file, sizeof log_file, "%s/%s.fetch.log", c->staging, name) >=
             (int)sizeof log_file) {
         fputs("paxel: path too long\n", stderr);
         return -1;
@@ -431,12 +462,13 @@ static int fetch_fresh(const struct config *c, const char *rel, const char *cach
         snprintf(log, sizeof log, "%s.log", tmp) >= (int)sizeof log)
         return -1;
     int fetched;
-    if (repo_is_url(c->repo)) {
+    char src[PATH_MAX_LEN];
+    int is_url;
+    if (repo_locate(c, rel, src, &is_url) < 0)
+        return -1;
+    if (is_url) {
         /* quiet: the caller decides what to say if the mirror is unreachable */
-        char url[PATH_MAX_LEN];
-        if (path_join(url, c->repo, rel) < 0)
-            return -1;
-        char *argv[] = {"curl", "-fsSL", "--proto", "=http,https", "-o", tmp, url, NULL};
+        char *argv[] = {"curl", "-fsSL", "--proto", "=http,https", "-o", tmp, src, NULL};
         fetched = run_cmd_log(NULL, argv, NULL, log);
         unlink(log);
     } else {
@@ -490,15 +522,31 @@ static int fetch_repo_index(const struct config *c, const char *repo, char *inde
  * REPOS itself and adds to it. Returns the count, -1 on error. */
 static int repos_load(const struct config *c, const char *path, char names[MAX_REPOS][128])
 {
-    int n = repos_read(path, names);
-    if (n < 0 || c->nenabled == 0)
+    int n = c->repo[0] ? repos_read(path, names) : 0;
+    if (n < 0)
+        return n;
+    /* sources add their names; one that REPOS already lists replaces it */
+    for (int i = 0; i < c->nsources; i++) {
+        int listed = 0;
+        for (int j = 0; j < n && !listed; j++)
+            listed = strcmp(names[j], c->sources[i].name) == 0;
+        if (listed)
+            continue;
+        if (n >= MAX_REPOS) {
+            fputs("paxel: too many repositories\n", stderr);
+            return -1;
+        }
+        snprintf(names[n++], 128, "%s", c->sources[i].name);
+    }
+    if (c->nenabled == 0)
         return n;
     for (int i = 0; i < c->nenabled; i++) {
         int found = 0;
         for (int j = 0; j < n && !found; j++)
             found = strcmp(names[j], c->enabled[i]) == 0;
         if (!found) {
-            fprintf(stderr, "paxel: enabled repository '%s' is not in REPOS\n", c->enabled[i]);
+            fprintf(stderr, "paxel: enabled repository '%s' is not in REPOS or [repos] source\n",
+                    c->enabled[i]);
             return -1;
         }
     }
@@ -523,7 +571,7 @@ static int find_in_repos(const struct config *c, const char *repo_only, const ch
     char list_path[PATH_MAX_LEN];
     if (path_join(list_path, c->cache, "REPOS") < 0)
         return -1;
-    if (fetch_cached(c, "REPOS", list_path, "the repository list") < 0)
+    if (c->repo[0] && fetch_cached(c, "REPOS", list_path, "the repository list") < 0)
         return -1;
     char names[MAX_REPOS][128];
     int n = repos_load(c, list_path, names);
@@ -985,7 +1033,7 @@ static int cmd_search(const struct config *c, const char *text)
     char list_path[PATH_MAX_LEN];
     if (path_join(list_path, c->cache, "REPOS") < 0)
         return 1;
-    if (fetch_cached(c, "REPOS", list_path, "the repository list") < 0)
+    if (c->repo[0] && fetch_cached(c, "REPOS", list_path, "the repository list") < 0)
         return 1;
     char names[MAX_REPOS][128];
     int nrepos = repos_load(c, list_path, names);
@@ -1080,7 +1128,7 @@ static int cmd_sync(const struct config *c, int offline)
     char list_path[PATH_MAX_LEN];
     if (path_join(list_path, c->cache, "REPOS") < 0)
         return 1;
-    if (fetch_fresh(c, "REPOS", list_path) < 0) {
+    if (c->repo[0] && fetch_fresh(c, "REPOS", list_path) < 0) {
         fprintf(stderr, "paxel: cannot fetch repository list from '%s'\n", c->repo);
         return 1;
     }

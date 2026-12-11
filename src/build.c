@@ -774,6 +774,10 @@ static int find_pkgfile(const char *spec, char *out, char *repo_out)
 
 int cmd_build(const struct config *c, const char *spec)
 {
+    if (!c->repo[0]) {
+        fputs("paxel: build needs a local repository: set 'mirror = ...' in [core]\n", stderr);
+        return 1;
+    }
     char pkgfile[PATH_MAX_LEN], repo[256];
     if (find_pkgfile(spec, pkgfile, repo) < 0)
         return 1;
