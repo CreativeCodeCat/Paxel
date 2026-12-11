@@ -946,7 +946,7 @@ static int cmd_search(const struct config *c, const char *text)
             snprintf(desc, sizeof desc, "%.255s", index_desc(line));
             desc[strcspn(desc, "\r\n")] = '\0';
 
-            /* extra/fastfetch 2.72.0 installed
+            /* powerup/fastfetch 2.72.0 installed
              *     description */
             printf("%s%s%s/%s%s%s%s %s%s%s", col_bold, col_magenta, names[i], col_reset,
                    col_bold, name, col_reset, col_green, version, col_reset);
