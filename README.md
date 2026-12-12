@@ -16,8 +16,10 @@ Needs a C11 compiler and `make`. The tools used by the recipes (tar, zstd,
 curl, sha256sum, sh, patch, and so on) must be installed for the packages that
 use them.
 
-`make install` installs the binary, the man page (`man paxel`) and the fish
-completions (`completions/paxel.fish`). `PREFIX` defaults to `/usr/local`. The
+`make install` installs the binary, the man page (`man paxel`), the fish
+completions (`completions/paxel.fish`) and the reef completions
+(`completions/paxel.json`, to `/usr/share/reef/vendor_completions.d`; change
+it with `REEF_COMPLETIONS_DIR`). `PREFIX` defaults to `/usr/local`. The
 tldr page is in `tldr/paxel.md`, for a tldr client that reads local pages.
 
 ## Usage

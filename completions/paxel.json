@@ -1,0 +1,79 @@
+{
+    "options": [
+        {
+            "names": [
+                "-v",
+                "--verbose"
+            ]
+        },
+        {
+            "names": [
+                "-f",
+                "--force"
+            ]
+        },
+        {
+            "names": [
+                "-y",
+                "--yes"
+            ]
+        },
+        {
+            "names": [
+                "--keep-makedepends"
+            ]
+        },
+        {
+            "names": [
+                "-h",
+                "--help"
+            ]
+        },
+        {
+            "names": [
+                "--version"
+            ]
+        }
+    ],
+    "subcommands": {
+        "install": {
+            "args": "none"
+        },
+        "uninstall": {
+            "args": "none"
+        },
+        "update": {
+            "args": "none"
+        },
+        "sync": {
+            "options": [
+                {
+                    "names": [
+                        "--offline"
+                    ]
+                }
+            ],
+            "args": "none"
+        },
+        "list": {
+            "args": "none"
+        },
+        "build": {
+            "options": [
+                {
+                    "names": [
+                        "--all"
+                    ]
+                }
+            ],
+            "args": "none"
+        },
+        "search": {
+            "args": "none"
+        },
+        "help": {
+            "args": "none"
+        }
+    },
+    "args": "none"
+}

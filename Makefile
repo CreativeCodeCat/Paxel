@@ -15,6 +15,8 @@ src/%.o: src/%.c $(wildcard src/*.h)
 
 PREFIX  ?= /usr/local
 DESTDIR ?=
+# reef reads its vendor completions from here, whatever PREFIX is
+REEF_COMPLETIONS_DIR ?= /usr/share/reef/vendor_completions.d
 
 install: paxel
 	install -Dm 755 paxel $(DESTDIR)$(PREFIX)/bin/paxel
@@ -22,6 +24,7 @@ install: paxel
 	install -Dm 644 completions/paxel.fish $(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/paxel.fish
 	install -Dm 644 completions/paxel.bash $(DESTDIR)$(PREFIX)/share/bash-completion/completions/paxel
 	install -Dm 644 completions/_paxel $(DESTDIR)$(PREFIX)/share/zsh/site-functions/_paxel
+	install -Dm 644 completions/paxel.json $(DESTDIR)$(REEF_COMPLETIONS_DIR)/paxel.json
 	install -Dm 644 tldr/paxel.md $(DESTDIR)$(PREFIX)/share/tldr/pages/common/paxel.md
 
 uninstall:
@@ -30,6 +33,7 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/share/fish/vendor_completions.d/paxel.fish
 	rm -f $(DESTDIR)$(PREFIX)/share/bash-completion/completions/paxel
 	rm -f $(DESTDIR)$(PREFIX)/share/zsh/site-functions/_paxel
+	rm -f $(DESTDIR)$(REEF_COMPLETIONS_DIR)/paxel.json
 	rm -f $(DESTDIR)$(PREFIX)/share/tldr/pages/common/paxel.md
 
 VERSION ?= 0.1.0
