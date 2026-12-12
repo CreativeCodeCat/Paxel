@@ -13,7 +13,7 @@ paxel: $(OBJ)
 src/%.o: src/%.c $(wildcard src/*.h)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-PREFIX  ?= /usr/local
+PREFIX  ?= /usr
 DESTDIR ?=
 # reef reads its vendor completions from here, whatever PREFIX is
 REEF_COMPLETIONS_DIR ?= /usr/share/reef/vendor_completions.d
