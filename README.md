@@ -19,7 +19,7 @@ use them.
 `make install` installs the binary, the man page (`man paxel`), the fish
 completions (`completions/paxel.fish`) and the reef completions
 (`completions/paxel.json`, to `/usr/share/reef/vendor_completions.d`; change
-it with `REEF_COMPLETIONS_DIR`). `PREFIX` defaults to `/usr/local`. The
+it with `REEF_COMPLETIONS_DIR`). `PREFIX` defaults to `/usr`. The
 tldr page is in `tldr/paxel.md`, for a tldr client that reads local pages.
 
 ## Usage
